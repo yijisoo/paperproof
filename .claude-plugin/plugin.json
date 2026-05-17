@@ -1,0 +1,9 @@
+{
+  "name": "research-tools",
+  "version": "1.0.0",
+  "description": "Academic research workflow tools: KAIST library PDF downloader and end-to-end research draft pipeline with Zotero integration and hallucination-minimized citations.",
+  "author": {
+    "name": "Ji Soo Yi"
+  },
+  "keywords": ["research", "zotero", "pdf", "kaist", "citations", "academic", "literature-review"]
+}
