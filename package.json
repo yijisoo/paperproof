@@ -3,7 +3,10 @@
   "version": "1.0.0",
   "description": "KAIST PDF downloader and research draft pipeline for Claude Code.",
   "scripts": {
-    "sync": "rsync -av --delete --exclude=.git --exclude=node_modules ./ \"$HOME/.claude/plugins/cache/local-plugins/research-tools/1.0.0/\" && echo \"✓ Synced source → Claude plugin cache\""
+    "sync": "bash scripts/release.sh",
+    "release:patch": "bash scripts/release.sh --bump patch",
+    "release:minor": "bash scripts/release.sh --bump minor",
+    "release:major": "bash scripts/release.sh --bump major"
   },
   "keywords": ["research", "zotero", "kaist", "pdf", "citations"],
   "author": "Ji Soo Yi",

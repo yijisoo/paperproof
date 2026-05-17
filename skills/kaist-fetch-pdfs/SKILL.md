@@ -158,6 +158,9 @@ MODE = "doi_list" if (DOI_LIST is not None and DEST_SLUG is not None) else "coll
 
 if MODE == "doi_list":
     import os
+    if not DOI_LIST:  # guard: empty list is valid Python but produces empty manifest
+        print("WARNING: DOI_LIST is empty — no papers to download. Exiting.")
+        sys.exit(0)
     DEST_DIR = os.path.expanduser(f"~/Downloads/pdfs/{DEST_SLUG}")
     os.makedirs(DEST_DIR, exist_ok=True)
     WORK_LIST = DOI_LIST  # [{doi, author, year, title}, ...]
@@ -334,7 +337,19 @@ Download all?"
 
 ## Step 3: Verify KAIST proxy authentication
 
-Open a new Chrome tab and navigate to:
+**Skip this step entirely** if all items in the work list are on OA domains
+(i.e. `needs_proxy()` returns `False` for every item). No browser interaction
+is needed and no KAIST login check is required.
+
+```python
+all_oa = all(not needs_proxy(resolve_url(item['doi'], item.get('url','')))
+             for item in WORK_LIST)
+if all_oa:
+    print("All items are open-access — skipping KAIST auth check")
+    # jump directly to Step 4
+```
+
+Otherwise, open a new Chrome tab and navigate to:
 
 ```
 https://libra.kaist.ac.kr/_Lib_Proxy_Url/https://doi.org/10.1037/0033-2909.133.1.65
@@ -669,9 +684,12 @@ near-empty output, making claim verification impossible):
 
 ```bash
 if [ -n "$DOWNLOADED" ]; then
-  PDF_TEXT_CHARS=$(pdftotext "$DOWNLOADED" - 2>/dev/null | wc -c | tr -d ' ')
-  if [ "$PDF_TEXT_CHARS" -lt 200 ]; then
-    echo "SCANNED_PDF: text layer has only $PDF_TEXT_CHARS chars — image-only PDF"
+  # Count non-whitespace characters only — whitespace inflates byte count
+  # on PDFs with sparse content (figure captions, headers)
+  PDF_TEXT_CHARS=$(pdftotext "$DOWNLOADED" - 2>/dev/null \
+    | tr -d '[:space:]' | wc -c | tr -d ' ')
+  if [ "$PDF_TEXT_CHARS" -lt 500 ]; then
+    echo "SCANNED_PDF: non-whitespace text is only $PDF_TEXT_CHARS chars — image-only PDF"
     # Keep the file but flag it; skip NLP verification in /research-draft
     SCAN_ONLY=true
   else
@@ -682,6 +700,8 @@ fi
 
 `PDF_TEXT_CHARS` is stored in `_doi_downloads.json` (see Step 4i). Callers can
 use this value to skip `pdftotext`-based verification for scanned items.
+Threshold of 500 non-whitespace chars: high enough to exclude cover-page-only
+PDFs, low enough to pass any real text paper.
 
 If download timed out or file is invalid: check if session expired (re-run the
 login-page URL check from Step 3). If session expired, re-authenticate and retry.
@@ -737,8 +757,11 @@ record = {
     "title":          ITEM_TITLE,
     "pdf":            DEST,            # absolute path to the renamed PDF
     "status":         "ok",            # or "failed:<reason>"
-    "pdf_text_chars": PDF_TEXT_CHARS,  # 0 if failed; <200 means scan-only
+    "pdf_text_chars": PDF_TEXT_CHARS,  # non-whitespace chars; 0 if failed; <500 = scan-only
     "scan_only":      SCAN_ONLY,       # True = no text layer, skip NLP verify
+    "proxy_used":     PROXY_USED,      # True if KAIST proxy was used
+    "publisher":      PUBLISHER,       # detected publisher string (e.g. "springer", "apa")
+    "source_url":     ACTUAL_URL,      # actual URL navigated (after DOI resolution + proxy)
 }
 
 json_path = os.path.join(DEST_DIR, "_doi_downloads.json")
@@ -746,8 +769,19 @@ if os.path.exists(json_path):
     data = json.loads(open(json_path).read())
 else:
     data = []
-data.append(record)
-open(json_path, "w").write(json.dumps(data, indent=2))
+
+# Idempotent write: replace existing record for the same DOI instead of appending
+existing_idx = next(
+    (i for i, r in enumerate(data) if r.get('doi') == ITEM_DOI), None
+)
+if existing_idx is not None:
+    data[existing_idx] = record
+else:
+    data.append(record)
+
+tmp = json_path + ".tmp"
+open(tmp, "w").write(json.dumps(data, indent=2))
+os.replace(tmp, json_path)  # atomic
 print(f"JSON updated: {json_path}")
 ```
 

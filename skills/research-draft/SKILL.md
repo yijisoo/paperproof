@@ -187,6 +187,11 @@ Slug format: `author-year-keyword` (first author last name, year, 1–2 topic wo
 all lowercase, hyphens). Never invent page numbers or DOIs; write `DOI: unknown`
 when not found.
 
+**Slug uniqueness:** if two sources share the same author and year, append `-a`,
+`-b`, `-c` suffixes: `[@steel-2007-a]`, `[@steel-2007-b]`. Apply the suffix at
+drafting time; do not rely on post-hoc deduplication. Track assigned slugs in a
+local set while writing the References section.
+
 ### 1c. Commit
 
 ```bash
@@ -306,9 +311,14 @@ def crossref_by_title(title_words):
 - Title Jaccard similarity ≥ 0.65 (token overlap)
 
 ```python
+STOPWORDS = {'a','an','the','of','in','and','or','for','to','on','with','by',
+             'from','is','are','was','were','this','that','be','as','at'}
+
 def jaccard(a, b):
-    sa = set(re.findall(r'\w+', a.lower()))
-    sb = set(re.findall(r'\w+', b.lower()))
+    """Token Jaccard similarity — lowercase, stopwords removed, punctuation stripped."""
+    def tokens(s):
+        return {w for w in re.findall(r'[a-z0-9]+', s.lower()) if w not in STOPWORDS}
+    sa, sb = tokens(a), tokens(b)
     return len(sa & sb) / len(sa | sb) if (sa | sb) else 0.0
 
 def author_matches(slug, crossref_authors):
@@ -609,6 +619,23 @@ If `all_pass` is False and `iteration < 3`:
 After 3 iterations or `all_pass`, record remaining FAIL items in a list
 `unresolved_review_1` for the REPORT stage.
 
+### 5d. Record unresolved fails for REPORT
+
+```python
+unresolved_review_1 = [
+    item for expert_results in all_expert_results
+    for item in expert_results['checklist']
+    if item['result'] == 'FAIL'
+]
+```
+
+**Conflict resolution with Stage 6 (RECONCILE):** Stage 6 may later find a
+verbatim PDF quote that confirms a claim which Stage 5 marked `CLAIM_SUPPORTED
+FAIL`. When building the REPORT, a Stage 6 `"accurate"` verdict with valid
+evidence takes precedence over a Stage 5 `CLAIM_SUPPORTED FAIL` for the same
+paragraph — the claim is supported by the primary source even if it wasn't
+supported by the white paper's prose alone. Record the override in the REPORT.
+
 ### Commit
 
 ```bash
@@ -756,14 +783,21 @@ def evidence_present_in_pdf(evidence, pdf_path):
     """Check that the quoted evidence actually appears in the extracted text."""
     if not evidence or not pdf_path:
         return False
-    import subprocess
-    text = subprocess.run(
+    import subprocess, unicodedata, re as _re
+
+    raw = subprocess.run(
         ['pdftotext', pdf_path, '-'],
-        capture_output=True, text=True
+        capture_output=True, text=True, errors='replace'
     ).stdout
-    # fuzzy check: 80% of evidence words must appear in the text
-    ev_words = set(evidence.lower().split())
-    text_words = set(text.lower().split())
+
+    def normalize(s):
+        # Normalize unicode (ligatures, accents), lowercase, strip punctuation
+        s = unicodedata.normalize('NFKD', s)
+        s = s.encode('ascii', 'ignore').decode('ascii')
+        return set(_re.findall(r'[a-z0-9]+', s.lower())) - STOPWORDS
+
+    ev_words = normalize(evidence)
+    text_words = normalize(raw)
     if not ev_words:
         return False
     overlap = len(ev_words & text_words) / len(ev_words)
