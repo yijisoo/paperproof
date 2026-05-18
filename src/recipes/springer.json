@@ -1,0 +1,36 @@
+{
+  "publisher_id": "springer",
+  "name": "Springer Link",
+  "hostname_patterns": [
+    "link.springer.com",
+    "link-springer-com.*"
+  ],
+  "subscription_check": {
+    "has_access_markers": [
+      "selector:a.c-pdf-download__link",
+      "selector:a[data-track-action='Download PDF']",
+      "text:Download PDF"
+    ],
+    "no_access_markers": [
+      "text:Get full access",
+      "text:Buy this article",
+      "selector:.c-button--access"
+    ]
+  },
+  "pdf_strategies": [
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/content/pdf/{doi}.pdf",
+      "description": "Springer's canonical PDF URL pattern"
+    },
+    {
+      "method": "click_selector",
+      "selector": "a.c-pdf-download__link",
+      "description": "Page's own download button"
+    }
+  ],
+  "rate_limit_seconds": 3,
+  "known_issues": [],
+  "verified_at": "2026-05-18",
+  "verified_examples": []
+}

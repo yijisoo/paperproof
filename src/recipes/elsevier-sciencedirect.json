@@ -1,0 +1,44 @@
+{
+  "publisher_id": "elsevier-sciencedirect",
+  "name": "Elsevier ScienceDirect",
+  "hostname_patterns": [
+    "www.sciencedirect.com",
+    "www-sciencedirect-com.*",
+    "linkinghub.elsevier.com",
+    "linkinghub-elsevier-com.*"
+  ],
+  "subscription_check": {
+    "has_access_markers": [
+      "selector:a.link-button.accessbar-utility-component",
+      "text:View PDF",
+      "text:Download PDF"
+    ],
+    "no_access_markers": [
+      "text:does not subscribe",
+      "text:Access through your organization",
+      "text:Purchase PDF"
+    ]
+  },
+  "pdf_strategies": [
+    {
+      "method": "click_selector",
+      "selector": "a.link-button.accessbar-utility-component[href*='/pdfft']",
+      "description": "Click 'View PDF' which leads to /pdfft (may trigger S3 flow on path_prefix proxy)"
+    },
+    {
+      "method": "special_flow",
+      "flow_id": "elsevier_s3_pdfft",
+      "description": "For path_prefix proxies: open /pdfft in new tab, wait ~20s for CFTS+S3 redirect, fetch S3 URL with credentials"
+    }
+  ],
+  "rate_limit_seconds": 4,
+  "known_issues": [
+    "subscription_varies_by_journal",
+    "cloudflare_turnstile_on_pdfft"
+  ],
+  "verified_at": "2026-05-18",
+  "verified_examples": [
+    {"doi": "10.1016/S0065-2601(02)80008-9", "result": "no_subscription", "note": "Kruglanski 2002 — KAIST does not subscribe"},
+    {"doi": "10.1016/j.apergo.2016.06.001", "result": "needs_s3_flow", "note": "Naikar 2017 — has access but click did not trigger download"}
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "publisher_id": "tandfonline",
+  "name": "Taylor & Francis Online",
+  "hostname_patterns": [
+    "www.tandfonline.com",
+    "www-tandfonline-com.*"
+  ],
+  "subscription_check": {
+    "has_access_markers": [
+      "selector:a.show-pdf",
+      "selector:a[title='Download full text PDF']",
+      "selector:a[href*='/doi/pdf/']",
+      "text:Download PDF"
+    ],
+    "no_access_markers": [
+      "text:Restricted access",
+      "text:Get access",
+      "text:Purchase article"
+    ]
+  },
+  "pdf_strategies": [
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/pdf/{doi}?download=true",
+      "description": "Standard T&F PDF URL"
+    },
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/epdf/{doi}",
+      "description": "EPDF fallback"
+    }
+  ],
+  "rate_limit_seconds": 3,
+  "known_issues": [],
+  "verified_at": "2026-05-18",
+  "verified_examples": []
+}

@@ -1,0 +1,42 @@
+{
+  "publisher_id": "wiley",
+  "name": "Wiley Online Library",
+  "hostname_patterns": [
+    "onlinelibrary.wiley.com",
+    "onlinelibrary-wiley-com.*"
+  ],
+  "subscription_check": {
+    "has_access_markers": [
+      "selector:a[href*='/doi/pdf/']",
+      "selector:a[href*='/doi/epdf/']",
+      "selector:a[title*='PDF']",
+      "text:PDF"
+    ],
+    "no_access_markers": [
+      "text:Get access",
+      "text:Check Access",
+      "text:Restricted access"
+    ]
+  },
+  "pdf_strategies": [
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/pdfdirect/{doi}?download=true",
+      "description": "Wiley's direct PDF URL with download trigger"
+    },
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/pdf/{doi}",
+      "description": "Legacy /doi/pdf/ pattern"
+    },
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/epdf/{doi}",
+      "description": "EPDF fallback"
+    }
+  ],
+  "rate_limit_seconds": 3,
+  "known_issues": [],
+  "verified_at": "2026-05-18",
+  "verified_examples": []
+}

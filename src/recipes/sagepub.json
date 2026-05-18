@@ -1,0 +1,45 @@
+{
+  "publisher_id": "sagepub",
+  "name": "SAGE Journals",
+  "hostname_patterns": [
+    "journals.sagepub.com",
+    "journals-sagepub-com.*"
+  ],
+  "subscription_check": {
+    "has_access_markers": [
+      "selector:a[href*='/doi/pdf/']",
+      "selector:a[href*='/doi/reader/']",
+      "text:Download PDF",
+      "text:View PDF"
+    ],
+    "no_access_markers": [
+      "text:Access through your institution",
+      "text:Get access",
+      "text:Purchase access"
+    ]
+  },
+  "pdf_strategies": [
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/pdf/{doi}?download=true",
+      "description": "Standard SAGE PDF URL with download hint"
+    },
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/pdf/{doi}",
+      "description": "Standard SAGE PDF URL (no query)"
+    },
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/epdf/{doi}",
+      "description": "EPDF fallback"
+    }
+  ],
+  "rate_limit_seconds": 3,
+  "known_issues": [],
+  "verified_at": "2026-05-18",
+  "verified_examples": [
+    {"doi": "10.1177/0956797614531799", "result": "ok", "size_kb": 127, "note": "Hill 2014 Psychological Science"},
+    {"doi": "10.1177/1745691617707315", "result": "ok", "size_kb": 141, "note": "Pennebaker 2018 Perspectives"}
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "publisher_id": "apa-psycnet",
+  "name": "APA PsycNet",
+  "hostname_patterns": [
+    "psycnet.apa.org",
+    "psycnet-apa-org.*",
+    "doi.apa.org",
+    "doi-apa-org.*"
+  ],
+  "subscription_check": {
+    "has_access_markers": [
+      "selector:a.full-text-links-list__pdf",
+      "selector:a[href*='doi.apa.org/fulltext']"
+    ],
+    "no_access_markers": [
+      "text:Buy article",
+      "text:Sign in to read"
+    ]
+  },
+  "pdf_strategies": [],
+  "rate_limit_seconds": 3,
+  "known_issues": ["proxy_bypass"],
+  "strategy_when_known_issue": {
+    "proxy_bypass": "skip_with_reason"
+  },
+  "skip_reason": "APA PsycNet forcibly redirects out of the EZproxy to public psycnet.apa.org. Cannot be fetched via path_prefix or query_param proxies. Workarounds: (1) Google Scholar author archives — many APA classics are self-archived at .edu sites. (2) Inter-library loan via KAIST library. (3) ResearchGate — request from author profile.",
+  "verified_at": "2026-05-18",
+  "verified_examples": [
+    {"doi": "10.1037/0022-3514.51.5.1058", "result": "proxy_bypass", "note": "Emmons 1986 — bounces to public psycnet.apa.org"}
+  ]
+}
