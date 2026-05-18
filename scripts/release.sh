@@ -9,8 +9,11 @@ CACHE_BASE="$HOME/.claude/plugins/cache/local-plugins"
 PLUGIN_NAME=$(python3 -c "import json; print(json.load(open('$PLUGIN_JSON'))['name'])")
 VERSION=$(python3 -c "import json; print(json.load(open('$PLUGIN_JSON'))['version'])")
 
+BUMPED=false
+
 # Optional version bump
 if [ "${1:-}" = "--bump" ]; then
+  BUMPED=true
   BUMP="${2:-patch}"
   IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
   case "$BUMP" in
@@ -29,6 +32,8 @@ for path in ["$PLUGIN_JSON", "package.json"]:
     json.dump(d, open(path, "w"), indent=2)
     print(f"  bumped {path} → $VERSION")
 PYEOF
+  git add package.json "$PLUGIN_JSON"
+  git commit -m "chore: release v${VERSION}"
 fi
 
 DEST="$CACHE_BASE/$PLUGIN_NAME/$VERSION"
@@ -64,3 +69,16 @@ print(f"  updated installed_plugins.json: {key} → $VERSION")
 PYEOF
 
 echo "✓ Done. Restart Claude Code to pick up changes."
+
+if [ "$BUMPED" = "true" ]; then
+  if git remote get-url origin &>/dev/null && git ls-remote --tags origin "refs/tags/v$VERSION" | grep -q .; then
+    echo "ERROR: tag v$VERSION already exists on remote." >&2
+    exit 1
+  fi
+  git tag "v$VERSION"
+  echo "  tagged v$VERSION"
+  if git remote get-url origin &>/dev/null; then
+    git push origin "v$VERSION"
+    echo "  pushed tag v$VERSION to origin"
+  fi
+fi

@@ -11,7 +11,7 @@ npm run release:minor   # Bump minor version, then sync
 npm run release:major   # Bump major version, then sync
 ```
 
-`release.sh` copies the plugin to `~/.claude/plugins/cache/local-plugins/research-tools/{VERSION}/` and updates `~/.claude/plugins/installed_plugins.json`. There are no tests; skills are validated by running them in Claude Code.
+`release.sh` copies the plugin to `~/.claude/plugins/cache/local-plugins/research-tools/{VERSION}/` and updates `~/.claude/plugins/installed_plugins.json`. Tests for `src/proxy_utils.py` live in `tests/`, run with `npm test` (pytest).
 
 ## Architecture
 
@@ -22,8 +22,8 @@ This is a Claude Code **skill plugin** — it adds two slash commands to Claude 
 ```
 .claude-plugin/plugin.json   # Plugin metadata (name, version, description)
 skills/
-  kaist-fetch-pdfs/
-    SKILL.md                 # /kaist-fetch-pdfs skill instructions
+  fetch-pdfs/
+    SKILL.md                 # /fetch-pdfs skill instructions
     zotero_attach_template.py  # Template script injected at runtime to attach PDFs to Zotero
   research-draft/
     SKILL.md                 # /research-draft skill instructions
@@ -32,17 +32,17 @@ scripts/release.sh           # Version bump + sync to Claude plugin cache
 
 ### Skills
 
-**`/kaist-fetch-pdfs`** — Downloads academic PDFs using KAIST library EZproxy authentication. Two modes:
+**`/fetch-pdfs`** — Downloads academic PDFs using any EZproxy institution's authentication. Two modes:
 - *Collection mode*: reads a Zotero collection, finds items without PDFs, downloads, attaches.
 - *DOI-list mode*: takes a JSON list of DOIs and writes a `_doi_downloads.json` result file (used programmatically by `/research-draft`).
 
-Relies on browser automation (chrome MCP tools) to navigate publisher pages, constructs proxy URLs via `https://proxy.lib.uwaterloo.ca/login?url=` pattern adapted for KAIST, and has publisher-specific logic for Springer, Elsevier, Wiley, ACM, IEEE, JSTOR, and ScienceDirect.
+Relies on browser automation (chrome MCP tools) to navigate publisher pages, constructs proxy URLs via the configured `proxy_prefix`, and has publisher-specific logic for Springer, Elsevier, Wiley, ACM, IEEE, JSTOR, and ScienceDirect.
 
 **`/research-draft`** — End-to-end pipeline from a research question to a verified white paper with PDF-backed citations. Eight sequential stages, each committed to git with a sentinel tag so interrupted runs can resume:
 
 1. **DRAFT** — Web search → `white-paper.md` with `[@slug]` human-readable citations
 2. **CITE** — CrossRef resolution → Zotero collection → `slug-to-key.json` + `citations.json`
-3. **ATTACH** — Calls `/kaist-fetch-pdfs` in DOI-list mode → `_doi_downloads.json`
+3. **ATTACH** — Calls `/fetch-pdfs` in DOI-list mode → `_doi_downloads.json`
 4. **VERIFY** — Corrects Zotero metadata from PDF text and CrossRef
 5. **EXPERT-REVIEW-1** — Domain-expert checklist review (up to 3 rounds, binary PASS/FAIL)
 6. **RECONCILE** — Subagent-driven extraction: verifies each claim against PDF verbatim text, proposes rewrites
