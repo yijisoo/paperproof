@@ -5,6 +5,7 @@
     "onlinelibrary.wiley.com",
     "onlinelibrary-wiley-com.*"
   ],
+  "doi_prefixes": ["10.1002/", "10.1111/", "10.1046/"],
   "subscription_check": {
     "has_access_markers": [
       "selector:a[href*='/doi/pdf/']",
@@ -21,17 +22,17 @@
   "pdf_strategies": [
     {
       "method": "url_pattern",
-      "template": "https://{host}/doi/pdfdirect/{doi}?download=true",
-      "description": "Wiley's direct PDF URL with download trigger"
+      "template": "https://{host}/doi/pdfdirect/{doi_url_safe}?download=true",
+      "description": "Wiley's direct PDF URL with download trigger (handles special chars in DOI)"
     },
     {
       "method": "url_pattern",
-      "template": "https://{host}/doi/pdf/{doi}",
+      "template": "https://{host}/doi/pdf/{doi_url_safe}",
       "description": "Legacy /doi/pdf/ pattern"
     },
     {
       "method": "url_pattern",
-      "template": "https://{host}/doi/epdf/{doi}",
+      "template": "https://{host}/doi/epdf/{doi_url_safe}",
       "description": "EPDF fallback"
     }
   ],

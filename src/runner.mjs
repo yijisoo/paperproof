@@ -112,6 +112,11 @@ function findRecipe(hostname, recipes) {
   return recipes.find(r => r._hostRegexes.some(re => re.test(hostname))) || null;
 }
 
+function findRecipeByDoiPrefix(doi, recipes) {
+  if (!doi) return null;
+  return recipes.find(r => (r.doi_prefixes || []).some(p => doi.toLowerCase().startsWith(p.toLowerCase()))) || null;
+}
+
 // -------------------- subscription detection --------------------
 async function checkSubscription(page, recipe) {
   const markers = recipe.subscription_check || {};
@@ -152,8 +157,13 @@ async function checkSubscription(page, recipe) {
 
 // -------------------- pdf strategies --------------------
 function fillTemplate(template, host, doi) {
+  // {doi_url_safe} — DOI with characters illegal in URL paths encoded,
+  // but slashes preserved. Use this when the publisher expects a path
+  // segment like /doi/pdf/10.xxx/yyy. Handles DOIs with <, >, ;, etc.
+  const urlSafeDoi = doi.replace(/[<>;"#?&%]/g, c => encodeURIComponent(c));
   return template
     .replace(/\{host\}/g, host)
+    .replace(/\{doi_url_safe\}/g, urlSafeDoi)
     .replace(/\{doi_encoded\}/g, encodeURIComponent(doi))
     .replace(/\{doi\}/g, doi);
 }
@@ -320,11 +330,39 @@ async function run() {
     process.exit(0);
   }
 
-  // Launch persistent context (preserves cookies for KAIST login)
-  const browser = await chromium.launchPersistentContext(sessionDir, {
-    headless: !args.headed,
-    acceptDownloads: true,
+  // Launch with storageState (JSON file with cookies INCLUDING session
+  // cookies) — KAIST/EZproxy SSO uses session cookies that don't survive a
+  // Playwright persistent-context directory across process boundaries.
+  // The storageState file is written by login.mjs at the end of the login
+  // flow. If it's missing, the user needs to run login.mjs first.
+  //
+  // IMPORTANT: use the full chromium binary (headless: false), not the
+  // stripped chromium-headless-shell that headless: true would use. The
+  // headless shell has no PDF viewer, so any publisher that serves a
+  // direct-PDF response ends up at chrome-error://chromewebdata. To let the
+  // user keep working, the window is positioned off-screen by default.
+  const stateFile = path.join(sessionDir, 'storageState.json');
+  if (!fs.existsSync(stateFile)) {
+    console.error(`ERROR: storageState file not found at ${stateFile}`);
+    console.error(`Please run: node ${path.join(__dirname, 'login.mjs')} --session ${path.basename(sessionDir)}`);
+    process.exit(1);
+  }
+
+  const launchOpts = {
+    headless: false,
     slowMo: args.slow,
+  };
+  if (!args.headed) {
+    launchOpts.args = [
+      '--window-position=10000,10000',
+      '--window-size=1280,800',
+    ];
+  }
+  const browserInstance = await chromium.launch(launchOpts);
+  const browser = await browserInstance.newContext({
+    storageState: stateFile,
+    acceptDownloads: true,
+    viewport: { width: 1280, height: 800 },
   });
 
   const results = [];
@@ -344,16 +382,62 @@ async function run() {
     const page = await browser.newPage();
     let result = null;
     try {
-      await page.goto(proxiedUrl, { waitUntil: 'load', timeout: 60_000 });
-      await page.waitForTimeout(3000); // let JS finish rendering
+      try {
+        await page.goto(proxiedUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      } catch (e) {
+        log(`  nav timed out / errored: ${e.message.split('\n')[0]} — continuing with current URL`);
+      }
+      await page.waitForTimeout(2500); // let JS finish rendering
 
-      const hostname = new URL(page.url()).hostname;
+      // Some hosts are redirect-only (Elsevier's linkinghub bounces to
+      // sciencedirect via JS). If we land on one, wait for it to settle.
+      const REDIRECT_HOSTS = [
+        'linkinghub-elsevier-com',
+        'linkinghub.elsevier.com',
+        'dx.doi.org',
+      ];
+      let landedHost = new URL(page.url()).hostname;
+      if (REDIRECT_HOSTS.some(rh => landedHost.includes(rh))) {
+        log(`  ${landedHost} is a redirect-only host; waiting for navigation to settle`);
+        try {
+          await page.waitForLoadState('networkidle', { timeout: 15_000 });
+        } catch {}
+        await page.waitForTimeout(2000);
+      }
+
+      const currentUrl = page.url();
+      const hostname = new URL(currentUrl).hostname;
+      let hostname_override = null;  // used for DOI-prefix-matched recipes
       log(`  Landed on: ${hostname}`);
 
-      const recipe = findRecipe(hostname, recipes);
+      // Detect proxy bypass: hostname doesn't contain proxy prefix's host.
+      // Many publishers (e.g. APA) forcibly redirect out of EZproxy domains.
+      const proxyHost = config.proxy_prefix ? new URL(config.proxy_prefix).hostname : '';
+      const bypassedProxy = used && proxyHost && !hostname.includes(proxyHost.replace(/^www\./, ''));
+
+      let recipe = findRecipe(hostname, recipes);
+      let matched_by = recipe ? 'hostname' : null;
+      if (!recipe || hostname === 'chromewebdata') {
+        // Fallback: match by DOI prefix (useful for chromewebdata or
+        // publishers whose pages refused to render under headless conditions)
+        const byDoi = findRecipeByDoiPrefix(item.doi, recipes);
+        if (byDoi) {
+          recipe = byDoi;
+          matched_by = 'doi_prefix';
+          // Construct a proxied hostname from the recipe's canonical (first)
+          // hostname pattern. e.g. 'link.springer.com' → 'link-springer-com.libra.kaist.ac.kr'
+          const canonical = (recipe.hostname_patterns || []).find(p => !p.includes('*')) || '';
+          if (canonical && config.proxy_prefix) {
+            const proxyHost = new URL(config.proxy_prefix).hostname;
+            hostname_override = canonical.replace(/\./g, '-') + '.' + proxyHost;
+          }
+          log(`  Recipe matched by DOI prefix (hostname was ${hostname}): ${recipe.publisher_id}; using host=${hostname_override}`);
+        }
+      }
       if (!recipe) {
-        log(`  ✗ no recipe match for ${hostname}`);
-        result = { status: 'failed', reason: 'no_recipe_match', hostname };
+        const reason = bypassedProxy ? 'proxy_bypass_unknown_publisher' : 'no_recipe_match';
+        log(`  ✗ ${reason} for ${hostname}`);
+        result = { status: 'failed', reason, hostname, bypassed_proxy: bypassedProxy };
       } else {
         log(`  Recipe: ${recipe.publisher_id}`);
 
@@ -378,7 +462,8 @@ async function run() {
           } else {
             const slug = item.slug || item.zotero_key || item.doi.replace(/[\/]/g, '_');
             const outPath = path.join(outDir, `${slug}.pdf`);
-            const tryResult = await runStrategies(browser, page, recipe, hostname, item.doi, outPath);
+            const effectiveHost = hostname_override || hostname;
+            const tryResult = await runStrategies(browser, page, recipe, effectiveHost, item.doi, outPath);
             if (tryResult.result.ok) {
               log(`  ✓ saved ${outPath} (${(tryResult.result.size/1024).toFixed(1)} KB)`);
               result = { status: 'ok', hostname, recipe: recipe.publisher_id, strategy: tryResult.strategy.method, pdf: outPath, size: tryResult.result.size };
@@ -402,7 +487,11 @@ async function run() {
     results.push({ ...item, ...result });
   }
 
+  // Persist any updated state back to the storageState file (session cookies
+  // may have been refreshed by the server)
+  try { await browser.storageState({ path: stateFile }); } catch {}
   await browser.close();
+  await browserInstance.close();
 
   const resultsPath = path.join(runDir, 'results.json');
   fs.writeFileSync(resultsPath, JSON.stringify(results, null, 2));
