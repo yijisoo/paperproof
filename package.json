@@ -1,6 +1,6 @@
 {
   "name": "research-tools",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Institutional PDF downloader (any EZproxy library) and research draft pipeline for Claude Code.",
   "scripts": {
     "sync": "bash scripts/release.sh",
@@ -9,7 +9,15 @@
     "release:major": "bash scripts/release.sh --bump major",
     "test": "python3 -m pytest tests/ -v"
   },
-  "keywords": ["research", "zotero", "ezproxy", "pdf", "citations", "academic", "hallucination"],
+  "keywords": [
+    "research",
+    "zotero",
+    "ezproxy",
+    "pdf",
+    "citations",
+    "academic",
+    "hallucination"
+  ],
   "author": "Ji Soo Yi",
   "license": "ISC"
 }
