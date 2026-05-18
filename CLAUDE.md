@@ -11,7 +11,7 @@ npm run release:minor   # Bump minor version, then sync
 npm run release:major   # Bump major version, then sync
 ```
 
-`release.sh` copies the plugin to `~/.claude/plugins/cache/local-plugins/research-tools/{VERSION}/` and updates `~/.claude/plugins/installed_plugins.json`. Tests for `src/proxy_utils.py` live in `tests/`, run with `npm test` (pytest).
+`release.sh` copies the plugin to `~/.claude/plugins/cache/local-plugins/paperproof/{VERSION}/` and updates `~/.claude/plugins/installed_plugins.json`. Tests for `src/proxy_utils.py` live in `tests/`, run with `npm test` (pytest).
 
 ## Architecture
 

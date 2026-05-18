@@ -6,7 +6,7 @@ so it is exclusively locked while Zotero is open).
 
 Not invoked directly — generated per-session by the /fetch-pdfs skill
 (Step 4i). The two constants below are substituted at generation time.
-The DB_PATH constant is also substituted from ~/.research-tools/config.json
+The DB_PATH constant is also substituted from ~/.paperproof/config.json
 (zotero_db_path field) or auto-detected at generation time.
 """
 import sqlite3, os, sys, shutil, random, string, subprocess, glob

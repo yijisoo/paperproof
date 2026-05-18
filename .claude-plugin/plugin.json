@@ -1,5 +1,5 @@
 {
-  "name": "research-tools",
+  "name": "paperproof",
   "version": "2.0.1",
   "description": "Academic research workflow tools: institutional PDF downloader (any EZproxy library) and end-to-end research draft pipeline with Zotero integration and hallucination-minimized citations.",
   "author": {

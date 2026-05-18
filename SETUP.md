@@ -1,4 +1,4 @@
-# Setup Guide — research-tools
+# Setup Guide — paperproof
 
 This plugin adds two Claude Code skills:
 
@@ -44,7 +44,7 @@ sudo apt install poppler-utils
 
 ## Configuration
 
-Create the file `~/.research-tools/config.json`:
+Create the file `~/.paperproof/config.json`:
 
 ```json
 {
@@ -166,7 +166,7 @@ Override the URL the skill navigates to when checking proxy authentication. Defa
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `~/.research-tools/config.json not found` | Config file missing | Create it per instructions above |
+| `~/.paperproof/config.json not found` | Config file missing | Create it per instructions above |
 | Auth check fails / redirects to login | Wrong `proxy_prefix` or `login_url` | Confirm proxy URL by logging in manually |
 | PDF downloads but renders as login page | Wrong `proxy_style` | Switch between `query_param` and `path_prefix` |
 | PDF downloads but renders as login page (query_param) | Encoding mismatch | Set `"proxy_encode_target": false` |

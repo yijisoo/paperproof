@@ -13,7 +13,7 @@ description: |
   Open-access papers (arXiv, OpenReview, PMLR) bypass the proxy automatically.
   Saves PDFs to ~/Downloads/pdfs/[slug]/. Requires institutional login (one-time
   per browser session, session lasts ~8 hours).
-  Requires: ~/.research-tools/config.json — see SETUP.md.
+  Requires: ~/.paperproof/config.json — see SETUP.md.
   Voice triggers: "fetch pdfs", "download pdfs", "get full text pdfs".
 triggers:
   - fetch pdfs
@@ -39,7 +39,7 @@ Download full-text PDFs via your institution's EZproxy and attach them to Zotero
 Works with any collection; collection is detected from context or chosen
 interactively.
 
-Requires `~/.research-tools/config.json`. See SETUP.md to create it.
+Requires `~/.paperproof/config.json`. See SETUP.md to create it.
 
 ## How the proxy works
 
@@ -112,7 +112,7 @@ for search_root in [os.path.expanduser("~/.claude"), os.path.expanduser("~/.conf
 
 if not proxy_utils_path or not os.path.exists(proxy_utils_path):
     print(
-        "ERROR: proxy_utils.py not found. Please reinstall the research-tools plugin.\n"
+        "ERROR: proxy_utils.py not found. Please reinstall the paperproof plugin.\n"
         "See SETUP.md for installation instructions."
     )
     sys.exit(1)
@@ -882,7 +882,7 @@ for search_root in [os.path.expanduser("~/.claude"), os.path.expanduser("~/.conf
         break
 
 if not template_path or not os.path.exists(template_path):
-    print("ERROR: zotero_attach_template.py not found. Please reinstall the research-tools plugin.")
+    print("ERROR: zotero_attach_template.py not found. Please reinstall the paperproof plugin.")
     sys.exit(1)
 
 # Substitute session values into the template

@@ -1,6 +1,6 @@
-# research-tools
+# paperproof
 
-[![CI](https://github.com/yijisoo/research-tools/actions/workflows/test.yml/badge.svg)](https://github.com/yijisoo/research-tools/actions/workflows/test.yml)
+[![CI](https://github.com/yijisoo/paperproof/actions/workflows/test.yml/badge.svg)](https://github.com/yijisoo/paperproof/actions/workflows/test.yml)
 
 A Claude Code plugin that downloads institutional PDFs through your university's EZproxy and verifies research claims against the actual text of the papers — not summaries, not paraphrases, the actual text.
 
@@ -31,14 +31,14 @@ The full pipeline (`/research-draft`):
 ## Quick start
 
 1. **Chrome:** Settings → Downloads → turn "Ask where to save each file before downloading" **OFF** (required — without this, PDF downloads stall waiting for a save dialog)
-2. **Create** `~/.research-tools/config.json` with your institution's EZproxy URL (see [Configuration](#configuration) below)
+2. **Create** `~/.paperproof/config.json` with your institution's EZproxy URL (see [Configuration](#configuration) below)
 3. **Install** Zotero and enable the local API: Edit → Preferences → Advanced → "Allow other applications on this computer to communicate with Zotero"
 4. **Install** pdftotext: `brew install poppler` (macOS) or `sudo apt install poppler-utils` (Linux)
 5. Full setup walkthrough: [SETUP.md](SETUP.md)
 
 ## Configuration
 
-Create `~/.research-tools/config.json`.
+Create `~/.paperproof/config.json`.
 
 How to find your `proxy_prefix`: log into any journal through your library portal and look at the URL bar. The part before the target article URL is your prefix.
 

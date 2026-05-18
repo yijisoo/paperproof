@@ -1,5 +1,5 @@
 {
-  "name": "research-tools",
+  "name": "paperproof",
   "version": "2.0.1",
   "description": "Institutional PDF downloader (any EZproxy library) and research draft pipeline for Claude Code.",
   "scripts": {

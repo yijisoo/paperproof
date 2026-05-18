@@ -12,7 +12,7 @@ import os
 import sys
 from urllib.parse import quote
 
-CONFIG_PATH = os.path.expanduser("~/.research-tools/config.json")
+CONFIG_PATH = os.path.expanduser("~/.paperproof/config.json")
 VALID_PROXY_STYLES = {"query_param", "path_prefix"}
 
 OA_DOMAINS = [
@@ -30,7 +30,7 @@ OA_DOMAINS = [
 
 
 def load_config(config_path=None):
-    """Load and validate ~/.research-tools/config.json.
+    """Load and validate ~/.paperproof/config.json.
 
     Required fields: proxy_prefix, proxy_style
     Optional fields: oa_extra_domains, login_url, zotero_db_path,
@@ -43,7 +43,7 @@ def load_config(config_path=None):
     if not os.path.exists(path):
         print(
             f"ERROR: Config file not found: {path}\n"
-            "Create ~/.research-tools/config.json before running /fetch-pdfs.\n"
+            "Create ~/.paperproof/config.json before running /fetch-pdfs.\n"
             "See SETUP.md for a complete example and required fields."
         )
         sys.exit(1)
