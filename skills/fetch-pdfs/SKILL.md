@@ -1,9 +1,9 @@
 ---
-name: kaist-fetch-pdfs
-version: 1.5.0
+name: fetch-pdfs
+version: 2.0.0
 description: |
-  Download full-text PDFs for academic papers using KAIST library proxy
-  (libra.kaist.ac.kr). Two operating modes:
+  Download full-text PDFs for academic papers using your institution's EZproxy.
+  Two operating modes:
   (1) Collection mode — works against any Zotero collection or subcollection,
   detects the active one from context, attaches PDFs to Zotero items via
   deferred SQLite.
@@ -11,14 +11,15 @@ description: |
   directly (no Zotero required), downloads PDFs, and writes
   _doi_downloads.json for use by /research-draft or other callers.
   Open-access papers (arXiv, OpenReview, PMLR) bypass the proxy automatically.
-  Saves PDFs to ~/Downloads/pdfs/[slug]/. Requires KAIST NetID login (one-time
+  Saves PDFs to ~/Downloads/pdfs/[slug]/. Requires institutional login (one-time
   per browser session, session lasts ~8 hours).
-  Voice triggers: "fetch pdfs", "download papers kaist", "get full text pdfs".
+  Requires: ~/.research-tools/config.json — see SETUP.md.
+  Voice triggers: "fetch pdfs", "download pdfs", "get full text pdfs".
 triggers:
   - fetch pdfs
-  - download papers kaist
-  - kaist pdf
+  - download pdfs
   - get full text
+  - download papers
 allowed-tools:
   - Bash
   - AskUserQuestion
@@ -32,39 +33,40 @@ allowed-tools:
   - mcp__claude-in-chrome__read_network_requests
 ---
 
-# /kaist-fetch-pdfs
+# /fetch-pdfs
 
-Download full-text PDFs via KAIST library proxy and attach them to Zotero.
+Download full-text PDFs via your institution's EZproxy and attach them to Zotero.
 Works with any collection; collection is detected from context or chosen
 interactively.
 
+Requires `~/.research-tools/config.json`. See SETUP.md to create it.
+
 ## How the proxy works
 
-KAIST's EZproxy prepends a prefix to any URL:
+Two EZproxy styles are supported, configured by `proxy_style` in config.json:
 
+**query_param** (standard EZproxy — most institutions):
 ```
-https://libra.kaist.ac.kr/_Lib_Proxy_Url/{FULL_ORIGINAL_URL_WITH_SCHEME}
+{proxy_prefix}{URL-encoded target}
+# e.g. https://ezproxy.uwaterloo.ca/login?url=https%3A%2F%2Fdoi.org%2F10.1145%2F12345
 ```
 
-**Critical:** pass the full URL including the scheme (`http://` or `https://`).
-Do **not** strip `http://` — the proxy requires a complete URL. Examples:
-
+**path_prefix** (non-standard — e.g. KAIST):
 ```
-# Correct
-https://libra.kaist.ac.kr/_Lib_Proxy_Url/https://doi.org/10.1145/12345
-https://libra.kaist.ac.kr/_Lib_Proxy_Url/http://dx.doi.org/10.1145/12345
-
-# Wrong — proxy gets a bare fragment, returns 404 or homepage
-https://libra.kaist.ac.kr/_Lib_Proxy_Url/dx.doi.org/10.1145/12345
+{proxy_prefix}/_Lib_Proxy_Url/{target}
+# e.g. https://libra.kaist.ac.kr/_Lib_Proxy_Url/https://doi.org/10.1145/12345
 ```
+
+**Critical for both styles:** pass the full URL including the scheme (`http://` or
+`https://`). Do **not** strip `http://` — the proxy requires a complete URL.
 
 Session duration: ~8 hours from first login, with a 30-minute inactivity timeout.
-One KAIST login covers all publisher pages in that browser session.
+One login covers all publisher pages in that browser session.
 
 ## Open-access bypass list
 
-These domains are freely accessible without the KAIST proxy. For papers whose
-DOI or URL resolves to one of these, skip the proxy and fetch directly:
+These domains are freely accessible without the proxy. Papers whose DOI or URL
+resolves to one of these skip the proxy entirely:
 
 ```python
 OA_DOMAINS = [
@@ -81,6 +83,9 @@ OA_DOMAINS = [
 ]
 ```
 
+Additional OA domains can be added via `oa_extra_domains` in config.json without
+modifying this file.
+
 For arXiv specifically: if the DOI resolves to `arxiv.org/abs/{id}`, rewrite
 the download URL to `https://arxiv.org/pdf/{id}` directly.
 
@@ -88,10 +93,66 @@ the download URL to `https://arxiv.org/pdf/{id}` directly.
 
 ## Step 0: Pre-flight checks
 
-### 0a. Verify Zotero is running
+### 0a. Load configuration and locate proxy_utils.py
+
+Find `proxy_utils.py` in the same directory as this skill file:
+
+```python
+import subprocess, os, sys
+
+# Detect proxy_utils.py path alongside this skill
+for search_root in [os.path.expanduser("~/.claude"), os.path.expanduser("~/.config/Claude")]:
+    result = subprocess.run(
+        ["find", search_root, "-name", "proxy_utils.py", "-path", "*/fetch-pdfs/*"],
+        capture_output=True, text=True
+    )
+    proxy_utils_path = result.stdout.strip()
+    if proxy_utils_path:
+        break
+
+if not proxy_utils_path or not os.path.exists(proxy_utils_path):
+    print(
+        "ERROR: proxy_utils.py not found. Please reinstall the research-tools plugin.\n"
+        "See SETUP.md for installation instructions."
+    )
+    sys.exit(1)
+
+import importlib.util
+spec = importlib.util.spec_from_file_location("proxy_utils", proxy_utils_path)
+proxy_utils = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(proxy_utils)
+
+# load_config() fails loudly if config is missing or invalid
+config = proxy_utils.load_config()
+print(f"Config: proxy_style={config['proxy_style']}, prefix={config['proxy_prefix'][:50]}...")
+```
+
+### 0b. Detect Zotero user ID (skip in DOI-list mode)
+
+The Zotero local API requires a user ID in URL paths. Auto-detect it:
 
 ```bash
-curl -s --max-time 3 http://localhost:23119/api/users/8879/items?limit=1 \
+ZOTERO_USER_ID=$(python3 -c "
+import urllib.request, json, sys
+try:
+    req = urllib.request.Request('http://localhost:23119/api/users',
+                                  headers={'Zotero-API-Version': '3'})
+    users = json.loads(urllib.request.urlopen(req, timeout=3).read())
+    print(users[0]['userID'] if users else '')
+except Exception as e:
+    print('', end='')
+")
+echo "ZOTERO_USER_ID=$ZOTERO_USER_ID"
+```
+
+If the config has `zotero_user_id` set, use that instead (no API call needed).
+If auto-detect returns empty and config has no override, Zotero is not running —
+proceed to the "Zotero not running" error below.
+
+### 0c. Verify Zotero is running
+
+```bash
+curl -s --max-time 3 "http://localhost:23119/api/users/${ZOTERO_USER_ID}/items?limit=1" \
   -H "Zotero-API-Version: 3" > /dev/null 2>&1
 echo "ZOTERO_STATUS=$?"
 ```
@@ -104,7 +165,7 @@ If `ZOTERO_STATUS` is not 0: tell the user in plain language —
 Do not mention port numbers, API endpoints, or localhost. Stop here until the
 user confirms Zotero is open.
 
-### 0b. Check Chrome "Ask where to save" setting
+### 0d. Check Chrome "Ask where to save" setting
 
 ```
 ToolSearch: select:mcp__claude-in-chrome__tabs_context_mcp
@@ -128,7 +189,7 @@ After Chrome connects: ask the user proactively —
 
 Wait for confirmation before continuing.
 
-### 0c. Detect operating mode
+### 0e. Detect operating mode
 
 The skill runs in one of two modes:
 
@@ -143,14 +204,13 @@ the caller provides a `DOI_LIST` — a Python list of dicts with keys `doi`,
 - The work list is built directly from `DOI_LIST`.
 - `DEST_DIR = ~/Downloads/pdfs/{DEST_SLUG}`; created if absent.
 - Step 4i writes `DEST_DIR/_doi_downloads.json` instead of Zotero attachment.
-- Step 0a (Zotero running check) is also **skipped**.
+- Steps 0b, 0c (Zotero checks) are also **skipped**.
 
 **Detection logic:**
 
 ```python
 import os
 
-# Caller sets these env vars or passes them in when invoking DOI-list mode
 DOI_LIST = None   # replaced by caller with list of dicts
 DEST_SLUG = None  # replaced by caller with folder name string
 
@@ -158,7 +218,7 @@ MODE = "doi_list" if (DOI_LIST is not None and DEST_SLUG is not None) else "coll
 
 if MODE == "doi_list":
     import os
-    if not DOI_LIST:  # guard: empty list is valid Python but produces empty manifest
+    if not DOI_LIST:
         print("WARNING: DOI_LIST is empty — no papers to download. Exiting.")
         sys.exit(0)
     DEST_DIR = os.path.expanduser(f"~/Downloads/pdfs/{DEST_SLUG}")
@@ -169,8 +229,7 @@ else:
     print("Collection mode: continuing to Steps 1–2")
 ```
 
-If `MODE == "doi_list"`, jump directly to Step 3 (KAIST auth check), skipping
-Steps 1 and 2 entirely.
+If `MODE == "doi_list"`, jump directly to Step 3, skipping Steps 1 and 2 entirely.
 
 ---
 
@@ -179,10 +238,11 @@ Steps 1 and 2 entirely.
 ### 1a. Fetch all collections (with library disambiguation)
 
 ```bash
-/Users/yij/.local/share/uv/tools/zotero-mcp-server/bin/python3 - << 'EOF'
+python3 - << 'EOF'
 import urllib.request, json
 
-# Fetch personal library collections (users/8879)
+ZOTERO_USER_ID = "REPLACE_WITH_ZOTERO_USER_ID"  # substituted from Step 0b
+
 def fetch_collections(api_path):
     all_cols = []
     start = 0
@@ -198,7 +258,7 @@ def fetch_collections(api_path):
         start += 100
     return all_cols
 
-collections = fetch_collections("/api/users/8879/collections")
+collections = fetch_collections(f"/api/users/{ZOTERO_USER_ID}/collections")
 by_key = {c['data']['key']: c['data'] for c in collections}
 children = {}
 for c in collections:
@@ -247,9 +307,10 @@ os.makedirs(DEST_DIR, exist_ok=True)
 Query with pagination (do not assume all items fit in one request):
 
 ```bash
-/Users/yij/.local/share/uv/tools/zotero-mcp-server/bin/python3 - << 'EOF'
+python3 - << 'EOF'
 import urllib.request, json, sys
 
+ZOTERO_USER_ID = "REPLACE_WITH_ZOTERO_USER_ID"  # substituted from Step 0b
 COLLECTION_KEY = "REPLACE_WITH_KEY"
 
 def get_all_items(collection_key):
@@ -257,7 +318,7 @@ def get_all_items(collection_key):
     start = 0
     while True:
         req = urllib.request.Request(
-            f"http://localhost:23119/api/users/8879/collections/{collection_key}"
+            f"http://localhost:23119/api/users/{ZOTERO_USER_ID}/collections/{collection_key}"
             f"/items?limit=100&start={start}"
         )
         req.add_header("Zotero-API-Version", "3")
@@ -272,7 +333,7 @@ def has_pdf_attachment(item_key):
     """Check children for a real PDF attachment (not just notes)."""
     try:
         req = urllib.request.Request(
-            f"http://localhost:23119/api/users/8879/items/{item_key}/children"
+            f"http://localhost:23119/api/users/{ZOTERO_USER_ID}/items/{item_key}/children"
         )
         req.add_header("Zotero-API-Version", "3")
         children = json.loads(urllib.request.urlopen(req, timeout=5).read())
@@ -335,25 +396,28 @@ Download all?"
 
 ---
 
-## Step 3: Verify KAIST proxy authentication
+## Step 3: Verify proxy authentication
 
 **Skip this step entirely** if all items in the work list are on OA domains
-(i.e. `needs_proxy()` returns `False` for every item). No browser interaction
-is needed and no KAIST login check is required.
+(i.e. `proxy_utils.needs_proxy()` returns `False` for every item). No browser
+interaction is needed and no login check is required.
 
 ```python
-all_oa = all(not needs_proxy(resolve_url(item['doi'], item.get('url','')))
+all_oa = all(not proxy_utils.needs_proxy(
+                proxy_utils._resolve_url(item['doi'], item.get('url','')), config)
              for item in WORK_LIST)
 if all_oa:
-    print("All items are open-access — skipping KAIST auth check")
+    print("All items are open-access — skipping proxy auth check")
     # jump directly to Step 4
 ```
 
-Otherwise, open a new Chrome tab and navigate to:
+Otherwise, determine the auth test URL:
+- Use `config['proxy_test_url']` if set.
+- Otherwise, use the first non-OA DOI in the work list as the test (navigate to its
+  proxied URL and check whether you land on the paper page or a login page).
 
-```
-https://libra.kaist.ac.kr/_Lib_Proxy_Url/https://doi.org/10.1037/0033-2909.133.1.65
-```
+Open a new Chrome tab and navigate to the test URL via the proxy
+(`proxy_utils.build_proxy_url(test_url, config)[0]`).
 
 Read the current URL:
 
@@ -361,9 +425,9 @@ Read the current URL:
 return window.location.href;
 ```
 
-**Login detected** if URL contains `cas.kaist.ac.kr`, `libra.kaist.ac.kr/login`,
-or `libra.kaist.ac.kr/connect`, OR if the page title contains "Login" or "KAIST
-Portal":
+**Login detected** if URL contains the institution's login domain (derived from
+`config['login_url']`), or if the page title contains "Login", "Sign in", or
+"Access denied":
 
 ```javascript
 return document.title + " | " + window.location.href;
@@ -371,21 +435,20 @@ return document.title + " | " + window.location.href;
 
 If login is needed, tell the user:
 
-> "Please log in to KAIST in the browser tab that opened. The KAIST login may
-> ask for your NetID, password, and possibly an SMS verification code. Take your
-> time — come back here and click Ready when you see the paper's journal page
-> in Chrome (not a KAIST login screen)."
+> "Please log in to your institution in the browser tab that opened. Log in with
+> your institutional account credentials. Take your time — come back here and
+> click Ready when you see the paper's journal page in Chrome (not a login screen)."
 
 Use AskUserQuestion:
-> The KAIST login page is open in Chrome. Log in, then click Ready when you see
-> the journal article page (not the login page).
+> The institutional login page is open in Chrome. Log in, then click Ready when
+> you see the journal article page (not the login page).
 > Options: ["Ready — I can see the article page", "Cancel"]
 
 No retry limit — give the user as much time as needed.
 
 After confirmation, re-check URL and page title. If still on login page, prompt
 again with: "It looks like you're still on the login page. Please complete the
-login (including any SMS code) and try again."
+login (including any MFA step) and try again."
 
 Once authenticated: close the test tab.
 
@@ -398,12 +461,7 @@ For each item in the work list:
 ### 4a. Determine proxy strategy
 
 ```python
-OA_DOMAINS = [
-    "arxiv.org", "openreview.net", "proceedings.mlr.press",
-    "proceedings.neurips.cc", "plos.org", "frontiersin.org",
-    "pubmedcentral.nih.gov", "ncbi.nlm.nih.gov/pmc",
-    "biorxiv.org", "medrxiv.org",
-]
+# Use proxy_utils (loaded in Step 0a)
 
 def resolve_url(doi, url):
     """Resolve DOI to URL if needed."""
@@ -411,19 +469,9 @@ def resolve_url(doi, url):
         return f"https://doi.org/{doi}"
     return url
 
-def needs_proxy(target_url):
-    return not any(d in target_url for d in OA_DOMAINS)
-
-def build_url(doi, url):
-    target = resolve_url(doi, url)
-    if not needs_proxy(target):
-        # arXiv: rewrite abs → pdf
-        if "arxiv.org/abs/" in target:
-            arxiv_id = target.split("/abs/")[-1]
-            return f"https://arxiv.org/pdf/{arxiv_id}", False
-        return target, False
-    # Pass full URL with scheme intact — do NOT strip http://
-    return f"https://libra.kaist.ac.kr/_Lib_Proxy_Url/{target}", True
+# Build the URL using config
+target = resolve_url(item['doi'], item.get('url', ''))
+final_url, proxy_used = proxy_utils.build_proxy_url(target, config)
 ```
 
 ### 4b. Navigate to the paper page
@@ -434,9 +482,11 @@ is a paper page and not a login redirect:
 ```javascript
 const url = window.location.href;
 const title = document.title;
-const isLogin = url.includes('cas.kaist.ac.kr') ||
-                url.includes('libra.kaist.ac.kr/login') ||
-                title.toLowerCase().includes('login');
+const loginDomain = "LOGIN_DOMAIN_FROM_CONFIG";  // config['login_url'] domain
+const isLogin = url.includes(loginDomain) ||
+                title.toLowerCase().includes('login') ||
+                title.toLowerCase().includes('sign in') ||
+                title.toLowerCase().includes('access denied');
 return JSON.stringify({url, title, isLogin});
 ```
 
@@ -522,7 +572,6 @@ the actual PDF URL in the iframe `src` or in network requests:
 // On the stamp.jsp page
 const iframe = document.querySelector('iframe[src*=".pdf"]');
 if (iframe) return iframe.src;
-// Or read the page URL after redirect
 return window.location.href;
 ```
 
@@ -532,11 +581,18 @@ return window.location.href;
    capture the actual request URL.
 3. If still not found after one retry, mark as `FAILED: no_pdf_link` and continue.
 
-### 4c-sd. ScienceDirect / Elsevier special handling
+### 4c-sd. ScienceDirect / Elsevier special handling (path_prefix proxy only)
 
-When the article page URL is on `www-sciencedirect-com.libra.kaist.ac.kr`
-(Elsevier via KAIST proxy), the generic CSS selectors won't work — clicking the
-PDF link triggers a Cloudflare Turnstile (CFTS) challenge. Use this flow instead:
+This section applies **only when `config['proxy_style'] == 'path_prefix'`** and
+the article page URL contains the proxied ScienceDirect subdomain pattern
+(e.g. `www-sciencedirect-com.{proxy_host}`).
+
+For `query_param` proxy style, ScienceDirect goes through the standard CSS
+selector path in Step 4c above — no special handling needed.
+
+When the article page URL is on the proxied ScienceDirect subdomain (path_prefix
+only), the generic CSS selectors won't work — clicking the PDF link triggers a
+Cloudflare Turnstile (CFTS) challenge. Use this flow instead:
 
 **Step A — Extract pdfft URL from the article page:**
 
@@ -559,10 +615,10 @@ has loaded, `tabs_context_mcp` reports the underlying HTTPS S3 URL
 (e.g. `https://pdf.sciencedirectassets.com/...?X-Amz-...`) even though the tab
 appears as a `chrome-extension://` URL in JS.
 
-**KAIST subscription check:** If `tabs_context_mcp` shows the tab URL is still
-on `/abs/pii/` or back on `sciencedirect.com` (abstract page), KAIST does not
-subscribe to this journal. Close the tab and mark as
-`FAILED: kaist_no_subscription` — no retry will help.
+**Subscription check:** If `tabs_context_mcp` shows the tab URL is still on
+`/abs/pii/` or back on the abstract page, your institution does not subscribe to
+this journal. Close the tab and mark as `FAILED: no_subscription` — no retry
+will help.
 
 **Step C — Inject the S3 URL into the article tab, then fetch:**
 
@@ -592,9 +648,6 @@ if (blob.size > 50000 && (blob.type.includes('pdf') || blob.type === 'applicatio
 }
 return JSON.stringify(result);  // safe — no URLs in output
 ```
-
-The fetch works because both the article page and the KAIST-proxied S3 URL share
-the `.libra.kaist.ac.kr` parent domain, so auth cookies are sent automatically.
 
 Close the pdfft tab after the blob downloads. Then continue to Step 4g to poll
 `~/Downloads/` for the file.
@@ -684,13 +737,10 @@ near-empty output, making claim verification impossible):
 
 ```bash
 if [ -n "$DOWNLOADED" ]; then
-  # Count non-whitespace characters only — whitespace inflates byte count
-  # on PDFs with sparse content (figure captions, headers)
   PDF_TEXT_CHARS=$(pdftotext "$DOWNLOADED" - 2>/dev/null \
     | tr -d '[:space:]' | wc -c | tr -d ' ')
   if [ "$PDF_TEXT_CHARS" -lt 500 ]; then
     echo "SCANNED_PDF: non-whitespace text is only $PDF_TEXT_CHARS chars — image-only PDF"
-    # Keep the file but flag it; skip NLP verification in /research-draft
     SCAN_ONLY=true
   else
     SCAN_ONLY=false
@@ -732,11 +782,20 @@ done
 mv "$DOWNLOADED" "$DEST"
 echo "SAVED: $DEST"
 
-# Remove any same-content duplicates left in ~/Downloads/ by prior attempts
-# (common when the ScienceDirect blob path retried multiple times)
-DEST_MD5=$(md5 -q "$DEST")
+# Remove any same-content duplicates left in ~/Downloads/ by prior attempts.
+# Use md5 (macOS) or md5sum (Linux/WSL) — detect which is available.
+get_md5() {
+  local f="$1"
+  if command -v md5 &>/dev/null; then
+    md5 -q "$f"
+  else
+    md5sum "$f" | awk '{print $1}'
+  fi
+}
+
+DEST_MD5=$(get_md5 "$DEST")
 for f in ~/Downloads/*.pdf; do
-  [ -f "$f" ] && [ "$(md5 -q "$f")" = "$DEST_MD5" ] && rm "$f" && echo "CLEANUP: removed duplicate $f"
+  [ -f "$f" ] && [ "$(get_md5 "$f")" = "$DEST_MD5" ] && rm "$f" && echo "CLEANUP: removed duplicate $f"
 done
 ```
 
@@ -751,17 +810,17 @@ Example result: `steel2007-nature-procrastination-meta.pdf`
 import json, os
 
 record = {
-    "doi":            ITEM_DOI,        # original DOI string
-    "author":         ITEM_AUTHOR,     # first author last name
+    "doi":            ITEM_DOI,
+    "author":         ITEM_AUTHOR,
     "year":           ITEM_YEAR,
     "title":          ITEM_TITLE,
-    "pdf":            DEST,            # absolute path to the renamed PDF
-    "status":         "ok",            # or "failed:<reason>"
-    "pdf_text_chars": PDF_TEXT_CHARS,  # non-whitespace chars; 0 if failed; <500 = scan-only
-    "scan_only":      SCAN_ONLY,       # True = no text layer, skip NLP verify
-    "proxy_used":     PROXY_USED,      # True if KAIST proxy was used
-    "publisher":      PUBLISHER,       # detected publisher string (e.g. "springer", "apa")
-    "source_url":     ACTUAL_URL,      # actual URL navigated (after DOI resolution + proxy)
+    "pdf":            DEST,
+    "status":         "ok",
+    "pdf_text_chars": PDF_TEXT_CHARS,
+    "scan_only":      SCAN_ONLY,
+    "proxy_used":     PROXY_USED,
+    "publisher":      PUBLISHER,
+    "source_url":     ACTUAL_URL,
 }
 
 json_path = os.path.join(DEST_DIR, "_doi_downloads.json")
@@ -806,18 +865,29 @@ WAL, so it is locked while Zotero runs).
 generate `DEST_DIR/_attach.py` from the template, then launch a background
 monitor that runs it when Zotero next closes.
 
-**Step 1 — Generate `DEST_DIR/_attach.py`** by substituting the two placeholders
-into the static template (`~/.claude/skills/kaist-fetch-pdfs/zotero_attach_template.py`):
+**Step 1 — Find and generate `DEST_DIR/_attach.py`** from the template
+(`zotero_attach_template.py` in the same directory as this skill file):
 
 ```python
-# Run this inline Python at the end of the session.
-# Replace dest_dir and attachments with actual session values.
-import os
+import os, subprocess
 
-template_path = os.path.expanduser(
-    "~/.claude/skills/kaist-fetch-pdfs/zotero_attach_template.py"
-)
-dest_dir = "/Users/yij/Downloads/pdfs/REPLACE_WITH_SLUG"  # actual path
+# Detect template path alongside this skill (same pattern as proxy_utils.py)
+for search_root in [os.path.expanduser("~/.claude"), os.path.expanduser("~/.config/Claude")]:
+    result = subprocess.run(
+        ["find", search_root, "-name", "zotero_attach_template.py", "-path", "*/fetch-pdfs/*"],
+        capture_output=True, text=True
+    )
+    template_path = result.stdout.strip()
+    if template_path:
+        break
+
+if not template_path or not os.path.exists(template_path):
+    print("ERROR: zotero_attach_template.py not found. Please reinstall the research-tools plugin.")
+    sys.exit(1)
+
+# Substitute session values into the template
+dest_dir = "/path/to/DEST_DIR"         # actual DEST_DIR from Step 1c
+db_path  = config['zotero_db_path']    # from loaded config
 attachments = [
     # ("filename.pdf", "ZOTERO_KEY"),  # one line per downloaded PDF
 ]
@@ -829,6 +899,7 @@ text = text.replace(
     "ATTACHMENTS = []  # REPLACE_WITH_ATTACHMENTS",
     f"ATTACHMENTS = [\n{attach_lines}]",
 )
+text = text.replace('DB_PATH = "REPLACE_WITH_DB_PATH"', f"DB_PATH = {db_path!r}")
 out = os.path.join(dest_dir, "_attach.py")
 open(out, "w").write(text)
 print(f"Written: {out}")
@@ -876,7 +947,7 @@ attachment with no path; Zotero will show it but double-clicking does nothing.
 **Collection mode report:**
 
 ```
-PDF Download Report — KAIST Library
+PDF Download Report
 Collection: [collection name]  
 Save folder: ~/Downloads/pdfs/[collection-slug]/
 Proxy used: [N papers] | Direct OA: [M papers]
@@ -890,7 +961,7 @@ Proxy used: [N papers] | Direct OA: [M papers]
    - Baumgartner (2021) — "A randomized controlled trial..."
      Reason: no_pdf_link
      Next step: Right-click in Zotero → Find Available PDF (uses Unpaywall).
-                Or open manually: https://libra.kaist.ac.kr/_Lib_Proxy_Url/https://doi.org/10.1080/07448481.2021.1950728
+                Or open manually: [proxied DOI URL]
 
    - [Author] (2024) — "[Title]..."
      Reason: timeout (download started but exceeded 120s)
@@ -899,8 +970,8 @@ Proxy used: [N papers] | Direct OA: [M papers]
 
    - [Author] (2023) — "[Title]..."
      Reason: invalid_file (downloaded HTML instead of PDF — likely paywall)
-     Next step: KAIST may not subscribe to this journal. Try emailing the author
-                or search "[title] filetype:pdf" on Google.
+     Next step: Your institution may not subscribe to this journal. Try emailing
+                the author or search "[title] filetype:pdf" on Google.
 ```
 
 **DOI-list mode report:**
@@ -917,7 +988,7 @@ Proxy used: [N papers] | Direct OA: [M papers]
 
 ❌ Could not retrieve ([M]):
    - 10.1080/07448481.2021.1950728  Reason: no_pdf_link
-   - 10.xxxx/yyyy                   Reason: kaist_no_subscription
+   - 10.xxxx/yyyy                   Reason: no_subscription
    (Recorded in _doi_downloads.json with status "failed:<reason>")
 ```
 
@@ -926,10 +997,11 @@ Proxy used: [N papers] | Direct OA: [M papers]
 ## Notes
 
 - **Zotero attachment (linked_file)**: PDFs are attached as `linked_file`
-  pointing to their path in `~/Downloads/pdfs/[slug]/`. They are NOT synced
-  via Zotero Sync — the file stays where it is. This is intentional since
-  the SQLite-based approach uses `linkMode=3`. If you want Zotero-synced
-  copies, drag the file onto the item in the Zotero UI after attaching.
+  (`linkMode=2`) pointing to their path in `~/Downloads/pdfs/[slug]/`. They
+  are NOT synced via Zotero Sync — the file stays where it is. This is
+  intentional since the SQLite-based approach uses direct file paths. If you
+  want Zotero-synced copies, drag the file onto the item in the Zotero UI
+  after attaching.
 - **Zotero local API is read-only**: Every endpoint in `server_localAPI.js`
   (`server_connector.js` is separate but also cannot attach to existing items).
   Do not attempt `connector/saveItems` for child attachments — it silently
@@ -941,10 +1013,10 @@ Proxy used: [N papers] | Direct OA: [M papers]
   (status codes, blob sizes, booleans) before returning from JS. Injecting a
   URL as a DOM variable in one call, then using it in a second call that returns
   only scalars, works around this.
-- **KAIST subscription detection (ScienceDirect)**: If the pdfft tab's URL
-  (read via `tabs_context_mcp`) bounces back to `/abs/pii/` (abstract page)
-  instead of proceeding to an S3 PDF URL, KAIST does not subscribe to that
-  journal. Mark as `FAILED: kaist_no_subscription`. No retry will help.
+- **Subscription detection (ScienceDirect, path_prefix)**: If the pdfft tab's
+  URL (read via `tabs_context_mcp`) bounces back to `/abs/pii/` (abstract page)
+  instead of proceeding to an S3 PDF URL, your institution does not subscribe to
+  that journal. Mark as `FAILED: no_subscription`. No retry will help.
 - **Books**: `itemType: "book"` items are commercial books, not accessible via
   institutional journal subscriptions. They are skipped in Step 2 and listed
   separately in the final report.
@@ -958,9 +1030,13 @@ Proxy used: [N papers] | Direct OA: [M papers]
 - **ToS note**: Elsevier/ScienceDirect has an official TDM API for bulk access.
   For large collections (50+ Elsevier papers), consider requesting access at
   dev.elsevier.com instead.
-- **Session lifetime**: KAIST EZproxy sessions last 8 hours from login, with a
+- **Session lifetime**: Proxy sessions typically last 8 hours from login, with a
   30-minute inactivity reset. The skill detects mid-batch session expiry and
   prompts for re-login without losing progress.
 - **http:// URLs**: passed to the proxy with the scheme intact (`http://`
-  preserved, not stripped). The proxy handles both `http://` and `https://`
-  target URLs correctly.
+  preserved, not stripped). Both proxy styles handle both `http://` and
+  `https://` target URLs correctly.
+- **URL encoding (query_param style)**: Target URLs are percent-encoded
+  (`urllib.parse.quote`) so query params in the target don't break EZproxy's
+  URL parsing. Set `proxy_encode_target: false` in config.json if your
+  institution's EZproxy does not expect encoded targets.

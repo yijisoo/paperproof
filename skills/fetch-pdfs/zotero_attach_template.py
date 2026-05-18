@@ -4,18 +4,34 @@ Zotero PDF attachment via direct SQLite modification.
 Must be run while Zotero is CLOSED (database uses a rollback journal, not WAL,
 so it is exclusively locked while Zotero is open).
 
-Not invoked directly — generated per-session by the kaist-fetch-pdfs skill
+Not invoked directly — generated per-session by the /fetch-pdfs skill
 (Step 4i). The two constants below are substituted at generation time.
+The DB_PATH constant is also substituted from ~/.research-tools/config.json
+(zotero_db_path field) or auto-detected at generation time.
 """
-import sqlite3, os, sys, shutil, random, string, subprocess
+import sqlite3, os, sys, shutil, random, string, subprocess, glob
 from datetime import datetime, timezone
 
 # ── Per-session config (substituted by the skill at generation time) ──────────
 DEST_DIR = "REPLACE_WITH_DEST_DIR"
 ATTACHMENTS = []  # REPLACE_WITH_ATTACHMENTS — list of (filename, zotero_item_key)
+DB_PATH = "REPLACE_WITH_DB_PATH"  # substituted from config or auto-detected
 # ─────────────────────────────────────────────────────────────────────────────
 
-DB_PATH = os.path.expanduser("~/Zotero/zotero.sqlite")
+
+def _detect_zotero_db():
+    """Auto-detect Zotero SQLite path (macOS or Linux snap)."""
+    candidates = [os.path.expanduser("~/Zotero/zotero.sqlite")]
+    candidates += glob.glob(os.path.expanduser("~/snap/zotero/*/Zotero/zotero.sqlite"))
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    return os.path.expanduser("~/Zotero/zotero.sqlite")
+
+
+# If DB_PATH was not substituted, auto-detect at runtime
+if DB_PATH == "REPLACE_WITH_DB_PATH":
+    DB_PATH = _detect_zotero_db()
 
 
 def check_zotero_not_running():
@@ -72,9 +88,11 @@ def attach():
             continue
 
         row = key_to_row[parent_key]
+        # linkMode=2 (linked_file) — must match the INSERT below.
+        # linkMode=3 (linked_url) would create a broken URL attachment with no path.
         existing = c.execute(
             "SELECT ia.itemID FROM itemAttachments ia JOIN items i ON ia.itemID=i.itemID "
-            "WHERE ia.parentItemID=? AND ia.linkMode=3 AND ia.path LIKE ?",
+            "WHERE ia.parentItemID=? AND ia.linkMode=2 AND ia.path LIKE ?",
             (row["itemID"], f"%{filename}"),
         ).fetchone()
         if existing:

@@ -9,7 +9,7 @@ description: |
   All Zotero writes deferred to a single SQLite batch (user closes Zotero once).
   Subagent-based claim verification against actual PDFs. Iterative expert review
   with structured checklists. One Zotero collection per white paper.
-  Requires: Zotero installed, pdftotext (brew install poppler), /kaist-fetch-pdfs.
+  Requires: Zotero installed, pdftotext (brew install poppler), /fetch-pdfs.
 triggers:
   - research draft
   - write white paper
@@ -49,7 +49,7 @@ This keeps the white paper readable during editing.
 ```
 Stage 1  DRAFT           web search → white-paper.md with [@slug] citations
 Stage 2  CITE            CrossRef → Zotero SQLite items, slug-to-key.json
-Stage 3  ATTACH          /kaist-fetch-pdfs DOI-list mode → PDFs + _doi_downloads.json
+Stage 3  ATTACH          /fetch-pdfs DOI-list mode → PDFs + _doi_downloads.json
 Stage 4  VERIFY          correct Zotero metadata from PDFs and CrossRef
 Stage 5  EXPERT-REVIEW-1 checklist-based domain-expert review (max 3 rounds)
 Stage 6  RECONCILE       structured-extraction subagents verify each claim vs PDF
@@ -477,7 +477,7 @@ git tag "stage-cite-complete"
 
 ## Stage 3: ATTACH
 
-**Goal:** download PDFs and write `_doi_downloads.json` via `/kaist-fetch-pdfs`
+**Goal:** download PDFs and write `_doi_downloads.json` via `/fetch-pdfs`
 DOI-list mode.
 
 Build the work list from `citations.json`:
@@ -495,7 +495,7 @@ DOI_LIST = [
 DEST_SLUG = TOPIC_SLUG
 ```
 
-Invoke `/kaist-fetch-pdfs` in DOI-list mode, passing `DOI_LIST` and `DEST_SLUG`.
+Invoke `/fetch-pdfs` in DOI-list mode, passing `DOI_LIST` and `DEST_SLUG`.
 
 After completion, update `citations.json` with PDF paths and scan flags from
 `_doi_downloads.json`:
@@ -870,7 +870,7 @@ ACTION REQUIRED
 REVIEW RECOMMENDED
 ──────────────────
 ◦  Unverifiable claims (no PDF, no abstract):
-   [@baumgartner-2021-cbt] — pdf not downloadable (kaist_no_subscription)
+   [@baumgartner-2021-cbt] — pdf not downloadable (no_subscription)
    [@csikszentmihalyi-1990-flow] — book, no PDF expected
 
 ◦  Title-match citations (lower confidence):
