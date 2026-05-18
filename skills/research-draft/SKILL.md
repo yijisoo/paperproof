@@ -48,7 +48,7 @@ This keeps the white paper readable during editing.
 
 ```
 Stage 1  DRAFT           web search → white-paper.md with [@slug] citations
-Stage 2  CITE            CrossRef → Zotero SQLite items, slug-to-key.json
+Stage 2  CITE            CrossRef → match-or-insert into Zotero (dedupe-aware), slug-to-key.json
 Stage 3  ATTACH          /fetch-pdfs DOI-list mode → PDFs + _doi_downloads.json
 Stage 4  VERIFY          correct Zotero metadata from PDFs and CrossRef
 Stage 5  EXPERT-REVIEW-1 checklist-based domain-expert review (max 3 rounds)
@@ -222,7 +222,11 @@ shutil.copy2(DB, DB + f".pre_{TOPIC_SLUG}_bak")
 print("✓ Database backed up")
 ```
 
-### 2b. Create the Zotero collection
+### 2b. Get-or-create the Zotero collection
+
+**Critical**: the target collection may already exist with items in it. Do not
+blindly create. Look up by name first; only create if absent. Stage 2g uses
+the items already in the collection to dedupe against.
 
 ```python
 import sqlite3, random, string
@@ -235,20 +239,88 @@ def rand_key():
     chars = string.ascii_uppercase + string.digits
     while True:
         k = ''.join(random.choices(chars, k=8))
-        # Collision check — extremely rare but correct
         if not c.execute("SELECT 1 FROM items WHERE key=?", (k,)).fetchone():
             if not c.execute("SELECT 1 FROM collections WHERE key=?", (k,)).fetchone():
                 return k
 
-col_key = rand_key()
-c.execute(
-    "INSERT INTO collections (collectionName, key, parentCollectionID, version, synced) "
-    "VALUES (?,?,NULL,0,0)",
-    (TOPIC_RAW[:255], col_key)
-)
-collection_id = c.lastrowid
+def get_or_create_collection(c, name):
+    row = c.execute(
+        "SELECT collectionID, key FROM collections WHERE collectionName=?",
+        (name,)
+    ).fetchone()
+    if row:
+        print(f"Collection EXISTS: name={name!r} id={row['collectionID']} key={row['key']}")
+        return row['collectionID'], row['key']
+    key = rand_key()
+    c.execute(
+        "INSERT INTO collections (collectionName, key, parentCollectionID, version, synced) "
+        "VALUES (?,?,NULL,0,0)",
+        (name[:255], key)
+    )
+    cid = c.lastrowid
+    print(f"Collection CREATED: name={name!r} id={cid} key={key}")
+    return cid, key
+
+collection_id, col_key = get_or_create_collection(c, TOPIC_RAW)
 conn.commit()
-print(f"Collection: key={col_key}, id={collection_id}, name={TOPIC_RAW!r}")
+```
+
+### 2b'. Index existing items in the collection (dedupe scaffolding)
+
+Build two lookup indices over items **already in this collection** so Stage 2g
+can decide between *match-and-merge* and *insert-new* per reference.
+
+```python
+import re, unicodedata
+
+def normalize_title(s):
+    if not s: return ""
+    s = unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode('ascii').lower()
+    return re.sub(r'\s+', ' ', re.sub(r'[^a-z0-9]+', ' ', s)).strip()
+
+def index_collection(c, collection_id):
+    """Returns (by_doi, by_tay, items) where:
+       by_doi: doi_lower -> {'item_id', 'key', 'fields', 'authors'}
+       by_tay: (norm_title, first_author_last_lower, year_prefix) -> same
+    """
+    rows = c.execute("""
+        SELECT i.itemID, i.key
+          FROM items i
+          JOIN collectionItems ci ON i.itemID = ci.itemID
+         WHERE ci.collectionID = ?
+           AND i.itemTypeID NOT IN (
+               SELECT itemTypeID FROM itemTypes WHERE typeName IN ('attachment','note'))
+    """, (collection_id,)).fetchall()
+
+    by_doi, by_tay = {}, {}
+    items = []
+    for r in rows:
+        fields = {fr['fieldName']: fr['value'] for fr in c.execute("""
+            SELECT f.fieldName, idv.value
+              FROM itemData id
+              JOIN fields f ON id.fieldID = f.fieldID
+              JOIN itemDataValues idv ON id.valueID = idv.valueID
+             WHERE id.itemID = ?""", (r['itemID'],)).fetchall()}
+        authors = [(ar['lastName'], ar['firstName']) for ar in c.execute("""
+            SELECT cr.firstName, cr.lastName
+              FROM itemCreators ic JOIN creators cr ON ic.creatorID = cr.creatorID
+             WHERE ic.itemID = ? ORDER BY ic.orderIndex""", (r['itemID'],)).fetchall()]
+        rec = {'item_id': r['itemID'], 'key': r['key'],
+               'fields': fields, 'authors': authors}
+        items.append(rec)
+        doi = (fields.get('DOI') or '').lower().strip()
+        if doi:
+            by_doi[doi] = rec
+        ntitle = normalize_title(fields.get('title', ''))
+        first_last = authors[0][0].lower() if authors else ''
+        year_prefix = (fields.get('date', '') or '')[:4]
+        if ntitle and first_last:
+            by_tay[(ntitle, first_last, year_prefix)] = rec
+    return by_doi, by_tay, items
+
+existing_by_doi, existing_by_tay, existing_items = index_collection(c, collection_id)
+print(f"Collection has {len(existing_items)} existing items "
+      f"({len(existing_by_doi)} indexed by DOI, {len(existing_by_tay)} by title+author+year)")
 ```
 
 ### 2c. Parse the reference list
@@ -364,51 +436,135 @@ ZOTERO_FIELD_IDS = {
 DEFAULT_FIELD_IDS = {'title':110,'DOI':26,'date':14}
 ```
 
-### 2f. Insert items into Zotero SQLite
+### 2f. Match-or-insert items in Zotero SQLite
+
+**Critical**: for each resolved reference, first check whether a matching
+item already exists in the collection (from Stage 2b'). If yes, **merge any
+net-new metadata into the existing item** and reuse its key — do not insert
+a duplicate. If no match, insert.
+
+Matching policy (in order):
+1. DOI exact match (case-insensitive) → match.
+2. (normalized title, first-author last name, year-prefix) match → match.
+3. Otherwise → no match; insert new.
+
+Merge policy: only overwrite a field on the existing item if the existing
+field is empty AND ours has a value. Never overwrite user-curated metadata.
 
 ```python
 def upsert_value(c, val):
+    if not val: return None
+    val = str(val)
     row = c.execute("SELECT valueID FROM itemDataValues WHERE value=?", (val,)).fetchone()
     if row: return row['valueID']
     c.execute("INSERT INTO itemDataValues (value) VALUES (?)", (val,))
     return c.lastrowid
 
-def insert_zotero_item(c, r, collection_id, rand_key):
-    item_key = rand_key()
+def field_id_for(c, item_type, field_name):
+    """Look up a field's ID, verifying it's valid for the item type."""
+    f = c.execute("SELECT fieldID FROM fields WHERE fieldName=?", (field_name,)).fetchone()
+    if not f: return None
+    fid = f['fieldID']
+    type_id = c.execute("SELECT itemTypeID FROM itemTypes WHERE typeName=?", (item_type,)).fetchone()['itemTypeID']
+    valid = c.execute("SELECT 1 FROM itemTypeFields WHERE itemTypeID=? AND fieldID=?",
+                      (type_id, fid)).fetchone()
+    return fid if valid else None
+
+def set_field_if_empty(c, item_id, field_name, value):
+    """Insert field value only if not already present on the item."""
+    if not value: return False
+    type_name = c.execute("SELECT it.typeName FROM items i JOIN itemTypes it ON i.itemTypeID=it.itemTypeID WHERE i.itemID=?",
+                          (item_id,)).fetchone()['typeName']
+    fid = field_id_for(c, type_name, field_name)
+    if not fid: return False
+    existing = c.execute("SELECT 1 FROM itemData WHERE itemID=? AND fieldID=?",
+                         (item_id, fid)).fetchone()
+    if existing: return False  # don't overwrite user data
+    vid = upsert_value(c, value)
+    c.execute("INSERT INTO itemData (itemID, fieldID, valueID) VALUES (?,?,?)",
+              (item_id, fid, vid))
+    return True
+
+def merge_into_existing(c, existing_rec, new_record):
+    """Update existing Zotero item with metadata it lacks. Never overwrites."""
+    item_id = existing_rec['item_id']
+    changes = []
+    mapping = {
+        'DOI': new_record.get('doi'),
+        'ISBN': new_record.get('isbn'),
+        'url': new_record.get('url'),
+        'volume': new_record.get('volume'),
+        'issue': new_record.get('issue'),
+        'pages': new_record.get('pages'),
+        'date': new_record.get('year'),
+        'publicationTitle': new_record.get('journal'),
+        'proceedingsTitle': new_record.get('proceedingsTitle'),
+        'bookTitle': new_record.get('bookTitle'),
+        'publisher': new_record.get('publisher'),
+        'place': new_record.get('place'),
+    }
+    for field_name, value in mapping.items():
+        if set_field_if_empty(c, item_id, field_name, value):
+            changes.append(field_name)
+    if changes:
+        c.execute("UPDATE items SET dateModified=datetime('now'), clientDateModified=datetime('now') WHERE itemID=?",
+                  (item_id,))
+    return changes
+
+def find_existing(rec, by_doi, by_tay):
+    doi = (rec.get('doi') or '').lower().strip()
+    if doi and doi in by_doi:
+        return by_doi[doi], 'doi'
+    ntitle = normalize_title(rec.get('title', ''))
+    first_last = rec['authors'][0]['last'].lower() if rec.get('authors') else ''
+    year_prefix = (rec.get('year') or '')[:4]
+    key = (ntitle, first_last, year_prefix)
+    if ntitle and first_last and key in by_tay:
+        return by_tay[key], 'tay'
+    return None, None
+
+def insert_zotero_item(c, r, collection_id, rand_key_fn):
+    """Always inserts a new item. Used when no match is found."""
+    item_key = rand_key_fn()
     type_id = c.execute(
         "SELECT itemTypeID FROM itemTypes WHERE typeName=?", (r['item_type'],)
     ).fetchone()['itemTypeID']
-
     c.execute(
         "INSERT INTO items (itemTypeID, key, dateAdded, dateModified, "
-        "clientDateModified, libraryID) "
-        "VALUES (?,?,datetime('now'),datetime('now'),datetime('now'),1)",
+        "clientDateModified, libraryID, synced) "
+        "VALUES (?,?,datetime('now'),datetime('now'),datetime('now'),1,0)",
         (type_id, item_key)
     )
     item_id = c.lastrowid
 
     field_ids = ZOTERO_FIELD_IDS.get(r['item_type'], DEFAULT_FIELD_IDS)
     for field_name, fid in field_ids.items():
-        value = r.get(field_name, '')
+        value = r.get(field_name) or r.get(field_name.lower())
         if not value: continue
+        # Verify field is valid for this type
+        valid = c.execute("SELECT 1 FROM itemTypeFields WHERE itemTypeID=? AND fieldID=?",
+                          (type_id, fid)).fetchone()
+        if not valid: continue
         vid = upsert_value(c, str(value))
         c.execute("INSERT INTO itemData (itemID, fieldID, valueID) VALUES (?,?,?)",
                   (item_id, fid, vid))
 
+    atype = c.execute("SELECT creatorTypeID FROM creatorTypes WHERE creatorType='author'").fetchone()['creatorTypeID']
     for order, a in enumerate(r.get('authors', [])):
-        first, last = a['first'], a['last']
+        first, last = a.get('first', ''), a.get('last', '')
         ex = c.execute(
             "SELECT creatorID FROM creators WHERE firstName=? AND lastName=? AND fieldMode=0",
             (first, last)
         ).fetchone()
-        cid = ex['creatorID'] if ex else None
-        if not cid:
+        if ex:
+            cid = ex['creatorID']
+        else:
             c.execute("INSERT INTO creators (firstName, lastName, fieldMode) VALUES (?,?,0)",
                       (first, last))
             cid = c.lastrowid
         c.execute(
             "INSERT INTO itemCreators (itemID, creatorID, creatorTypeID, orderIndex) "
-            "VALUES (?,?,1,?)", (item_id, cid, order)
+            "VALUES (?,?,?,?)", (item_id, cid, atype, order)
         )
 
     c.execute(
@@ -416,6 +572,24 @@ def insert_zotero_item(c, r, collection_id, rand_key):
         (collection_id, item_id, item_id)
     )
     return item_key
+
+# Main loop: match-or-insert
+SLUG_TO_KEY = {}
+match_log = []
+for slug, rec in citations_data.items():
+    existing, how = find_existing(rec, existing_by_doi, existing_by_tay)
+    if existing:
+        # Match: merge net-new metadata, reuse existing key
+        changes = merge_into_existing(c, existing, rec)
+        SLUG_TO_KEY[slug] = existing['key']
+        match_log.append((slug, 'matched-' + how, existing['key'], changes))
+        print(f"  [match {how}] {slug} → {existing['key']}"
+              + (f" (+ merged: {', '.join(changes)})" if changes else ""))
+    else:
+        new_key = insert_zotero_item(c, rec, collection_id, rand_key)
+        SLUG_TO_KEY[slug] = new_key
+        match_log.append((slug, 'inserted', new_key, []))
+        print(f"  [insert]      {slug} → {new_key}")
 ```
 
 Credential stripping from CrossRef `given` field (e.g. `"PhD, Jennifer N."`):
@@ -423,6 +597,94 @@ Credential stripping from CrossRef `given` field (e.g. `"PhD, Jennifer N."`):
 import re
 def clean_given(given):
     return re.sub(r'^[A-Z][a-z]+\.,?\s*', '', given).strip()
+```
+
+### 2f'. Normalize newly-inserted titles to Title Case
+
+CrossRef returns mixed casing (some sentence case, some title case). Apply
+Chicago-style Title Case to titles of items we just inserted (not to
+pre-existing items — those are user-curated). Lowercase set is articles +
+conjunctions + all common prepositions; preserve all-caps acronyms (≥ 2
+letters), preserve internal-cap words (ChatGPT, McAdams, LLMs), preserve
+possessives.
+
+```python
+LOWERCASE_TITLE_WORDS = {
+    'a','an','the',
+    'and','or','but','nor','so','yet','as','if','when','while',
+    'because','although','though','unless','until',
+    'about','above','across','after','against','along','among',
+    'around','at','before','behind','below','beneath','beside',
+    'between','beyond','by','despite','down','during','except',
+    'for','from','in','inside','into','like','near','of','off',
+    'on','onto','out','outside','over','past','per','since','than',
+    'through','throughout','to','toward','towards','under',
+    'underneath','until','up','upon','via','vs','with','within','without',
+}
+
+def _cap_first_alpha(word):
+    out, seen = [], False
+    for ch in word:
+        if ch.isalpha():
+            out.append(ch.upper() if not seen else ch.lower()); seen = True
+        else:
+            out.append(ch)
+    return ''.join(out)
+
+def _lower_alpha_only(word):
+    return ''.join(c.lower() if c.isalpha() else c for c in word)
+
+def capitalize_word(word, force_cap=False):
+    if not word: return word
+    bare = re.sub(r'[^A-Za-z]', '', word)
+    if not bare: return word
+    m_ord = re.match(r'^(\d+)(st|nd|rd|th)([^\w]*)$', word, re.IGNORECASE)
+    if m_ord: return m_ord.group(1) + m_ord.group(2).lower() + m_ord.group(3)
+    if bare.isupper() and len(bare) >= 2: return word
+    if '-' in word:
+        return '-'.join(capitalize_word(p, force_cap=(i == 0 and force_cap))
+                        for i, p in enumerate(word.split('-')))
+    if any(c.isupper() for c in bare[1:]): return word  # ChatGPT, McAdams
+    if "'" in word:
+        m = re.match(r"^([A-Za-z])'([A-Za-z]+)$", word)
+        if m and m.group(1).isupper() and m.group(2)[0].isupper(): return word
+        parts = word.split("'", 1)
+        head = _cap_first_alpha(parts[0]) if parts[0] else ''
+        tail = parts[1].lower() if len(parts) > 1 else ''
+        return head + "'" + tail
+    if bare.lower() in LOWERCASE_TITLE_WORDS and not force_cap:
+        return _lower_alpha_only(word)
+    return _cap_first_alpha(word)
+
+def title_case(s):
+    if not s: return s
+    out = []
+    for seg in re.split(r'(\s*[:—–?!]\s*)', s):
+        if re.match(r'\s*[:—–?!]\s*', seg) or not seg.strip():
+            out.append(seg); continue
+        words = re.split(r'(\s+)', seg)
+        content_idx = [i for i, w in enumerate(words) if w.strip()]
+        first = content_idx[0] if content_idx else -1
+        new = [capitalize_word(w, force_cap=(i == first)) if w.strip() else w
+               for i, w in enumerate(words)]
+        out.append(''.join(new))
+    return ''.join(out)
+
+# Apply title case to titles of items we just inserted
+title_fid = c.execute("SELECT fieldID FROM fields WHERE fieldName='title'").fetchone()['fieldID']
+for slug, status, zkey, _ in match_log:
+    if status != 'inserted': continue  # don't touch user-curated titles on matched items
+    row = c.execute("""SELECT i.itemID, idv.value, idv.valueID
+                         FROM items i
+                         JOIN itemData id ON i.itemID = id.itemID
+                         JOIN itemDataValues idv ON id.valueID = idv.valueID
+                        WHERE i.key = ? AND id.fieldID = ?""", (zkey, title_fid)).fetchone()
+    if not row: continue
+    new_title = title_case(row['value'])
+    if new_title != row['value']:
+        new_vid = upsert_value(c, new_title)
+        c.execute("UPDATE itemData SET valueID=? WHERE itemID=? AND fieldID=?",
+                  (new_vid, row['itemID'], title_fid))
 ```
 
 ### 2g. Write slug-to-key.json and citations.json atomically
@@ -918,6 +1180,26 @@ in the white paper itself during the editing workflow.
 Keeps the Zotero library clean and auditable. Collections can be reorganized
 via the Zotero UI later. The collection key is committed to git so it can be
 referenced across sessions.
+
+**Why dedupe-aware insertion (Stages 2b' and 2f):**
+The target collection may already contain items from earlier work on the
+same topic — manual additions, prior pipeline runs, items the user has
+hand-curated with attachments and tags. A naive "always-insert" Stage 2
+creates duplicates that pollute the collection and force the user to
+manually merge later. The match-then-merge policy (DOI exact match first,
+then normalized title + first-author + year) reuses existing items by their
+Zotero key, copies *only* net-new metadata into them (never overwrites
+user-curated values), and emits a clean `slug-to-key.json` that points slugs
+at the surviving items. Stage 2f' applies Chicago-style Title Case only to
+items the pipeline *just inserted* — user-curated titles are left alone.
+
+**Title-case convention:**
+Chicago-style — lowercase all articles, conjunctions, and prepositions
+regardless of length; force-cap the first word of the title and the first
+word after a colon; preserve all-caps acronyms (≥ 2 letters) and any word
+with internal uppercase (ChatGPT, McAdams, LLMs); preserve ordinal suffixes
+(21st, not 21St). See `capitalize_word()` in Stage 2f' for the canonical
+implementation.
 
 **Why deferred SQLite (all writes at Stage 2, then closed):**
 The Zotero local API is GET-only. `connector/saveItems` creates standalone
