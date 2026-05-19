@@ -32,7 +32,15 @@
     }
   ],
   "rate_limit_seconds": 3,
-  "known_issues": [],
-  "verified_at": "2026-05-18",
-  "verified_examples": []
+  "known_issues": ["lands_at_chromewebdata_sometimes", "old_papers_return_empty"],
+  "verified_at": "2026-05-19",
+  "verified_examples": [
+    {"doi": "10.1207/s15430421tip4102_2", "result": "ok",                       "size_kb": 175, "note": "Zimmerman 2002 Theory Into Practice — initially landed at chromewebdata. DOI-prefix fallback rescued it via synthetic host www-tandfonline-com.libra.kaist.ac.kr. /doi/pdf/{doi}?download=true worked."},
+    {"doi": "10.1080/00218499.1988.12467766", "result": "failed:all_strategies_failed", "note": "Reynolds 1988 Laddering Theory (J Advertising Research) — landed on T&F proxied host but all 3 URL patterns returned non-PDF. May be a subscription gap for old J Advertising Research content at KAIST, or the paper needs to be requested via an older URL pattern."}
+  ],
+  "lessons": [
+    "T&F articles sometimes land at chrome-error://chromewebdata when navigated via DOI through proxy. Cause unknown — likely Chrome rejecting the response Content-Type. DOI-prefix fallback (matching by 10.1080/ or 10.1207/) constructs a synthetic host (www-tandfonline-com.libra.kaist.ac.kr) and the /doi/pdf/{doi} URL pattern works against that.",
+    "Old papers (<2000) sometimes return empty body or non-PDF responses for all URL patterns. Subscription may be incomplete for that era. Try the article landing page manually before assuming the recipe is broken.",
+    "/doi/pdf/ with ?download=true is the modern endpoint. /doi/epdf/ is sometimes a paginated viewer."
+  ]
 }

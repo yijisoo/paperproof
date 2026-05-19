@@ -24,8 +24,15 @@
     "proxy_bypass": "skip_with_reason"
   },
   "skip_reason": "APA PsycNet forcibly redirects out of the EZproxy to public psycnet.apa.org. Cannot be fetched via path_prefix or query_param proxies. Workarounds: (1) Google Scholar author archives — many APA classics are self-archived at .edu sites. (2) Inter-library loan via KAIST library. (3) ResearchGate — request from author profile.",
-  "verified_at": "2026-05-18",
+  "verified_at": "2026-05-19",
   "verified_examples": [
-    {"doi": "10.1037/0022-3514.51.5.1058", "result": "proxy_bypass", "note": "Emmons 1986 — bounces to public psycnet.apa.org"}
+    {"doi": "10.1037/0022-3514.51.5.1058", "result": "proxy_bypass", "note": "Emmons 1986 Personal Strivings (J Personality and Social Psychology) — landed on public psycnet.apa.org. Recipe correctly skipped via known_issue:proxy_bypass."},
+    {"doi": "10.1037/0022-3514.54.6.1040", "result": "proxy_bypass", "note": "Emmons 1988 Conflict among Personal Strivings (JPSP) — same behavior."},
+    {"doi": "10.1037/1089-2680.5.2.100",   "result": "ok_via_other_publisher", "note": "McAdams 2001 Review of General Psychology — DOI prefix 10.1037 is APA's registrant, but Review of Gen Psych is PUBLISHED BY SAGE. This DOI correctly routed through the SAGE proxied host and downloaded fine. Lesson: DOI prefix !== publisher; only the resolved hostname is authoritative."}
+  ],
+  "lessons": [
+    "10.1037 is APA's DOI registrant prefix, NOT a one-to-one indicator that the article is hosted on PsycNet. APA owns the prefix but assigns DOIs to articles published by other entities (e.g., SAGE-published Review of General Psychology has 10.1037 DOIs). So do NOT add 10.1037 to doi_prefixes here — let hostname matching do the work after redirect.",
+    "PsycNet (psycnet.apa.org) is the API content. When DOI resolves to PsycNet host, the recipe correctly fires proxy_bypass.",
+    "Workaround sources that work for APA PsycNet articles: (1) ResearchGate (request from author); (2) Google Scholar author-archived .edu PDFs; (3) KAIST inter-library loan (free, ~3-5 day turnaround)."
   ]
 }

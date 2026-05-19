@@ -31,7 +31,14 @@
     }
   ],
   "rate_limit_seconds": 3,
-  "known_issues": [],
-  "verified_at": "2026-05-18",
-  "verified_examples": []
+  "known_issues": ["lands_at_chromewebdata_via_proxy"],
+  "verified_at": "2026-05-19",
+  "verified_examples": [
+    {"doi": "10.1007/s10111-002-0109-4", "result": "ok", "size_kb": 434, "note": "Lind 2003 Cognition, Technology & Work — initially landed at chromewebdata when navigated via DOI through proxy. DOI-prefix fallback (10.1007/) constructed synthetic host link-springer-com.libra.kaist.ac.kr. /content/pdf/{doi}.pdf URL pattern worked first try (434KB real PDF)."}
+  ],
+  "lessons": [
+    "Springer pages frequently land at chrome-error://chromewebdata under proxied headless conditions. The DOI-prefix fallback (10.1007/, 10.1038/, 10.1186/) is essential here.",
+    "Once we have the synthetic host, /content/pdf/{doi}.pdf works reliably with credentials. No need to first load the article HTML page.",
+    "Subscription detection is unreliable for Springer through proxy (page never renders) — strategy is to just try the URL pattern and rely on %PDF magic byte validation."
+  ]
 }

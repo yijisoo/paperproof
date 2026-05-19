@@ -24,7 +24,13 @@
     }
   ],
   "rate_limit_seconds": 3,
-  "known_issues": [],
-  "verified_at": "2026-05-18",
-  "verified_examples": []
+  "known_issues": ["sometimes_syndicated_via_other_publisher"],
+  "verified_at": "2026-05-19",
+  "verified_examples": [
+    {"doi": "10.3233/jad-210364", "result": "ok_via_sage", "size_kb": 384, "note": "Sutin 2021 J Alzheimer's Disease — published by IOS Press, but KAIST proxy routed through SAGE syndicated hostname. SAGE recipe matched and /doi/pdf/ worked. So we may not need this recipe much; left in case raw IOS Press hosting is encountered."}
+  ],
+  "lessons": [
+    "IOS Press journals (especially J Alzheimer's Disease) are sometimes syndicated through other publishers' platforms (SAGE in this case). The DOI redirect chain decides which platform you land on — let hostname matching handle it.",
+    "Direct IOS Press hosting (content.iospress.com) was not exercised during testing — assumptions in this recipe (e.g., 'click PDF link on article page') are unverified."
+  ]
 }

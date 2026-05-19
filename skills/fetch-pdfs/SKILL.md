@@ -248,9 +248,15 @@ Save folder: ~/Downloads/pdfs/<collection-slug>/
 
 ## Notes
 
-- **No more per-item Claude-in-Chrome calls**: this skill no longer drives the user's foreground browser. All downloads happen via headless Playwright using the persistent session.
+- **No more per-item Claude-in-Chrome calls**: this skill no longer drives the user's foreground browser. All downloads happen via Playwright + the persistent session captured in `storageState.json`.
 - **Recipe registry is authoritative**: don't hardcode per-publisher CSS selectors here. Add to `src/recipes/*.json` instead. Recipes can be improved over time without changing skill code.
+- **`LESSONS.md` is the cross-cutting memory**: when you encounter a new failure mode that doesn't fit one publisher, capture it in `paperproof/LESSONS.md` (and link the relevant recipe). When recipes need updating, capture the lesson in the recipe's `lessons` array so it's right there with the data.
 - **Per-publisher rate limiting**: each recipe carries `rate_limit_seconds` (default 2). The runner respects it.
-- **Subscription detection precedence**: no_access markers trump has_access markers (catches the publisher saying "you don't have access" even if a "Download PDF" button is visible for some marketing reason).
+- **Subscription detection precedence**: no_access markers trump has_access markers (catches the publisher saying "you don't have access" even if a "Download PDF" button is visible). See LESSONS.md §4.1.
+- **Session cookie gotcha**: KAIST (and most EZproxies) use session cookies that don't persist across Playwright processes via persistent context alone. The login flow writes `storageState.json` incrementally; runner loads from it. See LESSONS.md §1.1.
+- **Login MUST navigate through a real proxied article**, not just the proxy root, otherwise libra's per-publisher cookies don't get issued. See LESSONS.md §1.2.
+- **Chrome's headless-shell has no PDF viewer**: use full chromium with off-screen window (`--window-position=10000,10000`) instead. See LESSONS.md §2.1.
+- **chromewebdata is recoverable**: when Chrome lands at `chrome-error://chromewebdata`, the recipe still matches via `doi_prefixes` and constructs a synthetic proxied hostname. See LESSONS.md §2.2.
 - **Books still skipped**: `itemType: book` items are filtered out in Step 2 — books are not accessible via institutional journal subscriptions.
-- **APA PsycNet known issue**: APA forcibly redirects out of EZproxy domains. The bundled APA recipe has `known_issues: ["proxy_bypass"]` and `skip_with_reason`; the runner short-circuits without trying network calls. Workarounds (Google Scholar author archives, ILL, ResearchGate) are documented in the recipe.
+- **APA PsycNet proxy bypass**: APA forcibly redirects out of EZproxy domains. The bundled APA recipe has `known_issues: ["proxy_bypass"]` and `skip_with_reason`; the runner short-circuits without trying network calls. Workarounds (Google Scholar author archives, ILL, ResearchGate) are documented in the recipe.
+- **DOI prefix ≠ publisher**: do not assume DOI registrant prefix maps cleanly to a publisher recipe. 10.1037 is APA's registrant but covers SAGE-published journals too. See LESSONS.md §6.1.
