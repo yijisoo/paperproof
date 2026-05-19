@@ -217,47 +217,97 @@ async function tryClickSelector(context, page, strategy, outPath) {
 }
 
 // Special flow: Elsevier ScienceDirect S3 pdfft (path_prefix proxy)
+//
+// The pdfft URL chain is:
+//   /science/article/pii/<PII>/pdfft?_cb=<ts>
+//     → Cloudflare Turnstile challenge (~5-15s auto-resolve)
+//     → 302 to pdf.sciencedirectassets.com S3 URL (X-Amz-Expires=300)
+//     → Chrome viewer renders PDF
+//
+// Polling page.url() to capture the S3 URL is timing-fragile — sometimes
+// the URL is observable as the S3 URL, sometimes Chrome's viewer hides it
+// behind chrome-extension://. The reliable approach is a `response`
+// listener that captures the S3 URL the moment it appears on the wire.
 async function tryElsevierS3Pdfft(context, page, outPath) {
   log(`    special_flow: elsevier_s3_pdfft`);
-  // 1. Extract pii from URL
+
   const pii = await page.evaluate(() => {
     const m = location.href.match(/pii\/([A-Z0-9]+)/i);
     return m ? m[1] : null;
   });
   if (!pii) return { ok: false, reason: 'no_pii_in_url' };
 
-  // 2. Build pdfft URL on same host
   const host = new URL(page.url()).hostname;
-  const pdfftUrl = `https://${host}/science/article/pii/${pii}/pdfft?_cb=${Date.now()}`;
+  // CRITICAL: extract the actual View PDF href from the page, NOT construct
+  // /pdfft?_cb=<ts>. The href contains an md5= query parameter that
+  // Elsevier requires for the request to succeed; a synthetic _cb URL
+  // returns a stub that never redirects to S3.
+  const pdfftFromPage = await page.evaluate(() => {
+    const link = document.querySelector('a.link-button.accessbar-utility-component[href*="/pdfft"]')
+              || document.querySelector('a[href*="/pdfft"]');
+    return link ? link.href : null;
+  }).catch(() => null);
+  const pdfftUrl = pdfftFromPage || `https://${host}/science/article/pii/${pii}/pdfft?_cb=${Date.now()}`;
+  log(`    pdfft URL source: ${pdfftFromPage ? 'page-extracted (with md5)' : 'synthetic (_cb only)'}`);
 
-  // 3. Open in second page, wait for navigation chain
   const newPage = await context.newPage();
-  await newPage.goto(pdfftUrl, { waitUntil: 'load', timeout: 60_000 }).catch(() => {});
-  await newPage.waitForTimeout(8000); // CFTS + 302
-  const finalUrl = newPage.url();
-  log(`    pdfft final URL: ${finalUrl.substring(0, 100)}`);
-  // 4. If S3, fetch with the new page's context (cookies)
-  if (finalUrl.includes('pdf.sciencedirectassets.com') || finalUrl.includes('amazonaws.com')) {
-    try {
-      const resp = await context.request.get(finalUrl, { timeout: 60_000 });
-      const buf = await resp.body();
-      await newPage.close();
-      if (buf.slice(0,4).toString() === '%PDF' && buf.length > 1000) {
-        fs.writeFileSync(outPath, buf);
-        return { ok: true, size: buf.length, source: 's3_redirect' };
-      }
-      return { ok: false, reason: 's3_response_not_pdf', size: buf.length };
-    } catch (e) {
-      await newPage.close();
-      return { ok: false, reason: `s3_fetch_error: ${e.message}` };
+
+  // Network listener — captures S3 URL the moment it appears.
+  // Do NOT mix in bounce detection here: the article page itself fires
+  // /article/pii/<PII> requests as it loads sub-resources, which produces
+  // false-positive "bounced back" signals. Bounce is detected separately
+  // after the timeout via newPage.url() inspection.
+  let s3Url = null;
+  const isS3 = (u) => u && (
+    u.includes('pdf.sciencedirectassets.com')
+    || (u.includes('amazonaws.com') && u.includes('.pdf'))
+  );
+  newPage.on('response', (resp) => {
+    const u = resp.url();
+    if (isS3(u) && !s3Url) {
+      s3Url = u;
     }
+  });
+
+  try {
+    await newPage.goto(pdfftUrl, { waitUntil: 'load', timeout: 60_000 });
+  } catch {
+    // load may not fire if Chrome renders PDF directly
   }
-  // 5. Maybe bounced back to abstract → no subscription
+
+  // Poll for S3 URL up to 30s
+  const POLL_INTERVAL_MS = 500;
+  const MAX_WAIT_MS = 30_000;
+  let waited = 0;
+  while (waited < MAX_WAIT_MS && !s3Url) {
+    await newPage.waitForTimeout(POLL_INTERVAL_MS);
+    waited += POLL_INTERVAL_MS;
+  }
+
+  const finalUrl = newPage.url();
   await newPage.close();
-  if (finalUrl.includes('/abs/pii/') || finalUrl.includes('/article/pii/' + pii)) {
-    return { ok: false, reason: 'no_subscription_detected_via_bounce' };
+
+  if (!s3Url) {
+    // Bounce detection: if the final tab URL is the abstract/article page
+    // (not pdfft, not S3), the request was rejected for subscription reasons.
+    if (finalUrl.includes(`/article/pii/${pii}`) && !finalUrl.includes('pdfft')) {
+      return { ok: false, reason: 'no_subscription_bounced_to_article_page' };
+    }
+    return { ok: false, reason: 's3_url_not_captured_within_30s', final_url: finalUrl };
   }
-  return { ok: false, reason: 'unexpected_final_url', finalUrl };
+
+  log(`    captured S3 URL: ${s3Url.substring(0, 120)}...`);
+  try {
+    const resp = await context.request.get(s3Url, { timeout: 60_000 });
+    const buf = await resp.body();
+    if (buf.slice(0, 4).toString() === '%PDF' && buf.length > 1000) {
+      fs.writeFileSync(outPath, buf);
+      return { ok: true, size: buf.length, source: 's3_via_listener' };
+    }
+    return { ok: false, reason: 's3_response_not_pdf', size: buf.length };
+  } catch (e) {
+    return { ok: false, reason: `s3_fetch_error: ${e.message}` };
+  }
 }
 
 async function runStrategies(context, page, recipe, host, doi, outPath) {

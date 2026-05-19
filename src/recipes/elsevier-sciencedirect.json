@@ -37,18 +37,22 @@
     "subscription_varies_by_journal",
     "cloudflare_turnstile_on_pdfft",
     "linkinghub_redirect_chain",
-    "s3_pdfft_bounces_when_no_subscription"
+    "s3_pdfft_bounces_when_no_subscription",
+    "anti_bot_detection_via_cra_js_challenge"
   ],
   "verified_at": "2026-05-19",
   "verified_examples": [
     {"doi": "10.1016/S0065-2601(02)80008-9", "result": "no_subscription", "note": "Kruglanski 2002 — KAIST does not subscribe to this Advances chapter. Subscription marker 'does not subscribe' correctly fires AFTER linkinghub redirect settles."},
-    {"doi": "10.1016/j.apergo.2016.06.001", "result": "failed:s3_bounce", "note": "Naikar 2017 — has access (View PDF button visible), but the pdfft flow bounced back to /abs/pii/ instead of S3. Either the article-redirect chain needs more wait time, or the S3 URL changes between 'view PDF' click and tab read. Manual fallback recommended."}
+    {"doi": "10.1016/j.apergo.2016.06.001", "result": "failed:anti_bot", "note": "Naikar 2017 — KAIST has access (View PDF button visible, subscription_check passed). But the pdfft flow gets bounced by Elsevier's anti-bot: Turnstile auto-solves, then Elsevier redirects to /article/pii/<PII>?ref=cra_js_challenge&fr=RR-16 (back to the abstract page). Real Chrome (Claude-in-Chrome via MCP) DOES get the PDF; Playwright is detected as automated and refused. Workaround: drive the foreground browser via Claude-in-Chrome MCP for this one paper, OR use playwright-extra with stealth plugin."}
   ],
   "lessons": [
     "linkinghub-elsevier-com is a JS-redirect-only host. After page.goto, you must waitForLoadState('networkidle') + 2s before reading the page; otherwise subscription_check throws 'Execution context was destroyed' as the JS redirect fires mid-evaluate.",
     "Subscription detection MUST happen on the post-redirect www-sciencedirect-com URL, not on linkinghub.",
     "The 'does not subscribe' text appears in body innerText on no-access pages — reliable marker.",
-    "S3 pdfft flow: when KAIST subscribes, /pdfft redirects through Cloudflare Turnstile (~5-15s auto) to a pdf.sciencedirectassets.com URL (X-Amz-Expires=300s). When NOT subscribed, /pdfft bounces back to /abs/pii/ — can be used as subscription signal.",
-    "The S3 URL contains query-string params and must be fetched within 5 minutes."
+    "S3 pdfft flow: when KAIST subscribes AND Playwright is NOT detected as a bot, /pdfft redirects through Cloudflare Turnstile (~5-15s auto) to a pdf.sciencedirectassets.com URL (X-Amz-Expires=300s).",
+    "The pdfft URL must be page-extracted (it contains an md5= query param that Elsevier requires). Constructing /pdfft?_cb=<ts> manually gets a stub that doesn't proceed past Turnstile.",
+    "Direct context.request.get() on pdfft URLs returns HTTP 403 + 835KB of Turnstile HTML — cookies alone aren't enough; a real browser must solve the challenge.",
+    "Anti-bot detection: even when Turnstile auto-solves in headless Playwright, Elsevier can detect automation and redirect back to /article/pii/<PII>?ref=cra_js_challenge — content access denied without overt error. This is publisher-specific anti-bot tuning targeting headless Chromium signatures.",
+    "Mitigation for CFTS-protected Elsevier content: (a) drive a real Chrome via Claude-in-Chrome MCP for the specific failing items; (b) use playwright-extra with stealth plugin to mask automation signals; (c) ask the user to manually open the article in their browser and save the PDF."
   ]
 }
