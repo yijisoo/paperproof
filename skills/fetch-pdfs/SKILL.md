@@ -209,7 +209,9 @@ disown $!
 Tell the user:
 > "Run done. N PDFs attached automatically when you close Zotero. Items that failed are listed in the run summary."
 
-## Step 5: Surface unknown publishers
+## Step 5: Surface unknown publishers and anti-bot walls
+
+### 5a. Unknown publishers (no recipe match)
 
 If the run log contains `no_recipe_match` errors, surface them and offer to invoke recipe_builder for each one:
 
@@ -222,7 +224,23 @@ For each unmatched hostname, suggest:
 node $PAPERPROOF/src/recipe_builder.mjs --doi <example-doi> --save <publisher-id>
 ```
 
-The user can refine the generated recipe and re-run.
+### 5b. Anti-bot walls (Elsevier CFTS, similar)
+
+Some publishers (notably Elsevier ScienceDirect with Cloudflare Turnstile) detect Playwright as automation and silently refuse PDF delivery — the runner reports `anti_bot_detection` or sees the pdfft URL bounce to `/article/pii/<PII>?ref=cra_js_challenge`.
+
+Headless Playwright (even with stealth plugins) cannot reliably defeat sophisticated anti-bot. The reliable fallback is to drive the user's REAL browser via Claude-in-Chrome MCP for these specific items:
+
+```
+For each item that failed with anti_bot_detection:
+  1. Open the proxied DOI in the user's Chrome via mcp__claude-in-chrome__navigate
+  2. Use mcp__claude-in-chrome__javascript_tool to extract pdfft href + fetch with credentials
+  3. Save the blob to ~/Downloads/pdfs/<slug>/
+  4. Continue with normal Zotero attachment in Step 4
+```
+
+This is slower (1 paper at a time, interactive) but uses a real Chrome session that the publisher trusts. Worked for Naikar 2017 in the May 2026 whytree.io run.
+
+Don't try to engineer around anti-bot detection in the runner itself — the cost/benefit is poor for the volume of papers a research-tools workflow handles.
 
 ## Step 6: Final report (similar to v2)
 
