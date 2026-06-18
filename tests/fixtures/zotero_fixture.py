@@ -39,6 +39,9 @@ CREATE TABLE itemAttachments (
     itemID INTEGER PRIMARY KEY, parentItemID INT, linkMode INT,
     contentType TEXT, charsetID INT, path TEXT, syncState INT DEFAULT 0,
     storageModTime INT, storageHash TEXT, lastProcessedModificationTime INT);
+CREATE TABLE tags (tagID INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+CREATE TABLE itemTags (itemID INT, tagID INT, type INT DEFAULT 0,
+    PRIMARY KEY (itemID, tagID));
 """
 
 # fieldName -> fieldID (mirrors the real Zotero IDs used in itemtype.py)
