@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
 import { chromium } from 'playwright';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -389,8 +390,11 @@ async function run() {
   // IMPORTANT: use the full chromium binary (headless: false), not the
   // stripped chromium-headless-shell that headless: true would use. The
   // headless shell has no PDF viewer, so any publisher that serves a
-  // direct-PDF response ends up at chrome-error://chromewebdata. To let the
-  // user keep working, the window is positioned off-screen by default.
+  // direct-PDF response ends up at chrome-error://chromewebdata. True headless
+  // ALSO fails here for a second reason: the KAIST SSO/EZproxy flow treats a
+  // headless browser as unauthenticated and bounces it to the wfrd.kaist.ac.kr
+  // gateway (verified 2026-06-19: new-headless via channel:'chromium' got 0/3
+  // vs 3/3 headed). So the window is positioned off-screen by default instead.
   const stateFile = path.join(sessionDir, 'storageState.json');
   if (!fs.existsSync(stateFile)) {
     console.error(`ERROR: storageState file not found at ${stateFile}`);
@@ -409,6 +413,24 @@ async function run() {
     ];
   }
   const browserInstance = await chromium.launch(launchOpts);
+
+  // Keep the browser from stealing focus mid-work. True headless can't be used
+  // here (no PDF viewer + KAIST SSO bounces it to the wfrd gateway), so we run
+  // the full headed browser off-screen and Cmd-H it via System Events. Hidden
+  // macOS apps keep running JS/timers/downloads; we re-hide on an interval
+  // because opening a new tab / navigating re-activates the app. Best-effort:
+  // if Accessibility isn't granted to the controlling process, this no-ops and
+  // the off-screen positioning still applies.
+  let hideTimer = null;
+  if (!args.headed && process.platform === 'darwin') {
+    const hide = () => execFile('osascript', ['-e',
+      'tell application "System Events" to set visible of ' +
+      '(every process whose name is "Google Chrome for Testing") to false'],
+      () => {});
+    hide();
+    hideTimer = setInterval(hide, 1000);
+    if (hideTimer.unref) hideTimer.unref();
+  }
   const browser = await browserInstance.newContext({
     storageState: stateFile,
     acceptDownloads: true,
@@ -540,6 +562,7 @@ async function run() {
   // Persist any updated state back to the storageState file (session cookies
   // may have been refreshed by the server)
   try { await browser.storageState({ path: stateFile }); } catch {}
+  if (hideTimer) clearInterval(hideTimer);
   await browser.close();
   await browserInstance.close();
 

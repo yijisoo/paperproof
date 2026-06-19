@@ -79,10 +79,14 @@ if [ -f "$REPORT" ]; then
   [ -f "$TOKEN_FILE" ] && export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$TOKEN_FILE")"
   unset ANTHROPIC_API_KEY
   log "summarising with claude -p (subscription; token=$([ -f "$TOKEN_FILE" ] && echo yes || echo keychain))"
-  claude -p --allowedTools "Read,Grep,Glob" \
-    "Read $REPORT and $STATE/lessons.md. In 3-4 sentences summarise tonight's daily-review run: \
+  # Pass the prompt via STDIN, not as a positional arg: --allowedTools accepts
+  # multiple values and greedily swallows a trailing positional prompt, leaving
+  # claude with no input ("Input must be provided ... when using --print").
+  # Piping the prompt avoids that ambiguity entirely.
+  SUMMARY_PROMPT="Read $REPORT and $STATE/lessons.md. In 3-4 sentences summarise tonight's daily-review run: \
 counts (processed, corrections auto-applied, PDFs attached, items queued for review, needs-login), \
-and call out anything that looks wrong or worth my attention. Output only the summary." \
+and call out anything that looks wrong or worth my attention. Output only the summary."
+  printf '%s' "$SUMMARY_PROMPT" | claude -p --allowedTools "Read,Grep,Glob" \
     >> "$STATE/summaries-$DATE.md" 2>&1 \
     || log "claude summary failed (non-fatal) — if auth/keychain error, run 'claude setup-token' (README)"
 fi
