@@ -169,6 +169,17 @@ function fillTemplate(template, host, doi) {
     .replace(/\{doi\}/g, doi);
 }
 
+// Open-access sources that must NOT be proxied — EZproxy bounces them (this was
+// the cause of arXiv's proxy_bypass_unknown_publisher failures). Returns a public
+// direct-PDF URL or null. Extend per OA host (PMC, PLOS, bioRxiv, …) as needed.
+function openAccessDirectPdf(doi) {
+  if (!doi) return null;
+  let m;
+  // arXiv: 10.48550/arXiv.2301.12345 -> https://arxiv.org/pdf/2301.12345
+  if ((m = doi.match(/^10\.48550\/arxiv\.(.+)$/i))) return `https://arxiv.org/pdf/${m[1]}`;
+  return null;
+}
+
 // A non-PDF response that is actually a Cloudflare Turnstile / "are you human?"
 // challenge. We do NOT try to defeat it (that's bot-detection evasion); we
 // record it so the provider can be skipped. Detected by the markers Cloudflare
@@ -463,6 +474,31 @@ async function run() {
 
     if (!item.doi) {
       results.push({ ...item, status: 'no_doi', reason: 'no DOI to resolve' });
+      continue;
+    }
+
+    // Open-access fast path: fetch the public PDF directly, skipping the proxy
+    // and the whole browser nav (no session needed).
+    const oaUrl = openAccessDirectPdf(item.doi);
+    if (oaUrl) {
+      log(`  open-access direct: ${oaUrl}`);
+      let oaResult;
+      try {
+        const resp = await browser.request.get(oaUrl, { timeout: 60_000 });
+        const buf = await resp.body();
+        if (resp.ok() && buf.length > 1000 && buf.slice(0, 4).toString() === '%PDF') {
+          const slug = item.slug || item.zotero_key || item.doi.replace(/\//g, '_');
+          const outPath = path.join(outDir, `${slug}.pdf`);
+          fs.writeFileSync(outPath, buf);
+          log(`  ✓ saved ${outPath} (${(buf.length / 1024).toFixed(1)} KB) [oa_direct]`);
+          oaResult = { status: 'ok', strategy: 'oa_direct', pdf: outPath, size: buf.length };
+        } else {
+          oaResult = { status: 'failed', reason: `oa_direct_http_${resp.status()}`, attempted_url: oaUrl };
+        }
+      } catch (e) {
+        oaResult = { status: 'failed', reason: `oa_direct_error: ${e.message}` };
+      }
+      results.push({ ...item, ...oaResult });
       continue;
     }
 
