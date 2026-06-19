@@ -12,18 +12,25 @@ Two agents:
 
 ## One-time setup
 
-### 1. Mint a subscription-tied OAuth token (so the headless job bills your Max plan)
-A scheduled job can't do an interactive browser login. Generate a long-lived token
-(this uses your subscription, NOT API credits — you have no `ANTHROPIC_API_KEY` set,
-which is correct):
+### 1. (OPTIONAL) Subscription OAuth token for the nightly Claude summary
+**Try without this first.** `claude -p` already works in your terminal by reading
+your subscription login from the macOS login keychain. A `launchd` background job
+*may* be able to read that same keychain item — if so, you need nothing here and
+the summary just works (subscription-billed; you have no `ANTHROPIC_API_KEY`, so
+it's never API credits).
+
+The catch: a background job can't answer a keychain "allow access?" prompt, so the
+summary step might fail/hang at night. If the launchd log shows an auth/keychain
+error on the summary, mint a token that bypasses the keychain entirely:
 ```bash
-claude setup-token
+claude setup-token          # states "requires Claude subscription"
 mkdir -p ~/.paperproof/daily-review
 printf '%s' '<paste-the-token>' > ~/.paperproof/daily-review/.claude-oauth-token
 chmod 600 ~/.paperproof/daily-review/.claude-oauth-token
 ```
 The token file is outside the repo and 600-only — never committed, never in the plist.
-(Skip this step if you don't want the nightly Claude summary; the pipeline still runs.)
+The maintenance pipeline (tagging, correction, PDF attach) runs regardless; only the
+end-of-night AI summary depends on this.
 
 ### 2. Make the wrapper executable
 ```bash

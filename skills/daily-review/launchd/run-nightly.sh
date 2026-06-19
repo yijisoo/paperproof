@@ -67,21 +67,24 @@ fi
 log "relaunching Zotero"
 open -a Zotero
 
-# 6. Claude (subscription, READ-ONLY) summarises the night. Token from a
-#    chmod-600 file outside the repo; never billed to API (no ANTHROPIC_API_KEY).
+# 6. Claude (subscription, READ-ONLY) summarises the night. OPTIONAL & non-fatal.
+#    Auth: if a setup-token file exists, use it (most reliable for a background
+#    job); otherwise fall back to the ambient login-keychain credentials — which
+#    may or may not be readable from launchd. Either way, never API-billed
+#    (no ANTHROPIC_API_KEY). If this step fails with an auth/keychain error, run
+#    `claude setup-token` and drop the token in $TOKEN_FILE (see README).
 TOKEN_FILE="$STATE/.claude-oauth-token"
 REPORT="$STATE/reports/$DATE.md"
-if [ -f "$TOKEN_FILE" ] && [ -f "$REPORT" ]; then
-  log "summarising with claude -p (subscription)"
-  export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$TOKEN_FILE")"
+if [ -f "$REPORT" ]; then
+  [ -f "$TOKEN_FILE" ] && export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$TOKEN_FILE")"
   unset ANTHROPIC_API_KEY
+  log "summarising with claude -p (subscription; token=$([ -f "$TOKEN_FILE" ] && echo yes || echo keychain))"
   claude -p --allowedTools "Read,Grep,Glob" \
     "Read $REPORT and $STATE/lessons.md. In 3-4 sentences summarise tonight's daily-review run: \
 counts (processed, corrections auto-applied, PDFs attached, items queued for review, needs-login), \
 and call out anything that looks wrong or worth my attention. Output only the summary." \
-    >> "$STATE/summaries-$DATE.md" 2>&1 || log "claude summary failed (non-fatal)"
-else
-  log "no OAuth token or report — skipping Claude summary"
+    >> "$STATE/summaries-$DATE.md" 2>&1 \
+    || log "claude summary failed (non-fatal) — if auth/keychain error, run 'claude setup-token' (README)"
 fi
 
 log "done"
