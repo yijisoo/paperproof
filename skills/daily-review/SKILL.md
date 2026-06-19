@@ -133,8 +133,12 @@ the pattern over time (per the PRD decision).
 
 Without `--fetch-results`, the run does metadata + tagging only (no PDF fetch).
 
-## Not in this slice
+## Nightly scheduling (issue #6)
 
-- **Two Cowork schedules + 23:00–06:00 self-limit** — issue #6. Until then,
-  bound each run with `--limit` and invoke it manually or from a single Cowork
-  task.
+Runs **locally via `launchd`**, not Cowork — Cowork is a cloud sandbox and can't
+reach the local Zotero DB / app / KAIST session. Hybrid design: a shell wrapper
+runs the deterministic atomic pipeline; `claude -p` (subscription-billed via a
+`setup-token` OAuth token) only summarises afterward, read-only. Two agents
+(22:30 KAIST login, 23:00 run) with full setup steps in
+[`launchd/README.md`](launchd/README.md). Each run is bounded by `--limit` until
+a hard 06:00 self-limit lands in code.

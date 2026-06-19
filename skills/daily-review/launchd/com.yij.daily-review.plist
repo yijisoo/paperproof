@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  daily-review nightly run (issue #6). Fires at 23:00 local time.
+  Install:  cp this to ~/Library/LaunchAgents/ then `launchctl load` it (see README.md).
+  No secrets here — the OAuth token lives in ~/.paperproof/daily-review/.claude-oauth-token (chmod 600).
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.yij.daily-review</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/yij/devel/paperproof/skills/daily-review/launchd/run-nightly.sh</string>
+    </array>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key><integer>23</integer>
+        <key>Minute</key><integer>0</integer>
+    </dict>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/Users/yij/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>/Users/yij/.paperproof/daily-review/launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/yij/.paperproof/daily-review/launchd.log</string>
+
+    <key>RunAtLoad</key>
+    <false/>
+</dict>
+</plist>
