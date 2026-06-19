@@ -48,7 +48,7 @@ This keeps the white paper readable during editing.
 
 ```
 Stage 1  DRAFT           web search → white-paper.md with [@slug] citations
-Stage 2  CITE            CrossRef → Zotero SQLite items, slug-to-key.json
+Stage 2  CITE            CrossRef → match-or-insert into Zotero (dedupe-aware), slug-to-key.json
 Stage 3  ATTACH          /fetch-pdfs DOI-list mode → PDFs + _doi_downloads.json
 Stage 4  VERIFY          correct Zotero metadata from PDFs and CrossRef
 Stage 5  EXPERT-REVIEW-1 checklist-based domain-expert review (max 3 rounds)
@@ -222,54 +222,61 @@ shutil.copy2(DB, DB + f".pre_{TOPIC_SLUG}_bak")
 print("✓ Database backed up")
 ```
 
-### 2b. Create the Zotero collection
+### 2b. Get-or-create the Zotero collection
+
+**Critical**: the target collection may already exist with items in it. Do not
+blindly create. Look up by name first; only create if absent. Stage 2g uses
+the items already in the collection to dedupe against.
+
+The match/insert/dedupe logic lives in the tested `pipeline` package (shipped at
+`$PAPERPROOF/src/pipeline`, the same `$PAPERPROOF` root `/fetch-pdfs` uses).
+Establish the import path once at the top of CITE:
 
 ```python
-import sqlite3, random, string
+import sqlite3, sys, os
+PAPERPROOF = os.environ.get("PAPERPROOF", os.path.expanduser("~/devel/paperproof"))
+sys.path.insert(0, os.path.join(PAPERPROOF, "src"))  # tested pipeline modules
+from pipeline.zotero_db import (
+    get_or_create_collection, index_collection, match_or_insert,
+    apply_title_case_to_inserted, clean_given,
+)
 
 conn = sqlite3.connect(DB)
 conn.row_factory = sqlite3.Row
 c = conn.cursor()
 
-def rand_key():
-    chars = string.ascii_uppercase + string.digits
-    while True:
-        k = ''.join(random.choices(chars, k=8))
-        # Collision check — extremely rare but correct
-        if not c.execute("SELECT 1 FROM items WHERE key=?", (k,)).fetchone():
-            if not c.execute("SELECT 1 FROM collections WHERE key=?", (k,)).fetchone():
-                return k
-
-col_key = rand_key()
-c.execute(
-    "INSERT INTO collections (collectionName, key, parentCollectionID, version, synced) "
-    "VALUES (?,?,NULL,0,0)",
-    (TOPIC_RAW[:255], col_key)
-)
-collection_id = c.lastrowid
+# get_or_create_collection mints a key with Zotero's real alphabet (no 0/1/O).
+collection_id, col_key, created = get_or_create_collection(c, TOPIC_RAW)
+print(f"Collection {'CREATED' if created else 'EXISTS'}: "
+      f"name={TOPIC_RAW!r} id={collection_id} key={col_key}")
 conn.commit()
-print(f"Collection: key={col_key}, id={collection_id}, name={TOPIC_RAW!r}")
+```
+
+### 2b'. Index existing items in the collection (dedupe scaffolding)
+
+Build two lookup indices over items **already in this collection** so Stage 2g
+can decide between *match-and-merge* and *insert-new* per reference.
+
+`index_collection` (in `pipeline.zotero_db`) returns `(by_doi, by_tay, items)`:
+`by_doi` keyed by lowercased DOI; `by_tay` keyed by
+`(normalized_title, first_author_last_lower, year_prefix)`.
+
+```python
+existing_by_doi, existing_by_tay, existing_items = index_collection(c, collection_id)
+print(f"Collection has {len(existing_items)} existing items "
+      f"({len(existing_by_doi)} indexed by DOI, {len(existing_by_tay)} by title+author+year)")
 ```
 
 ### 2c. Parse the reference list
 
 ```python
-import re, json
+import json
+from pipeline.reference import parse_references
 
 with open(paper_path) as f:
-    text = f.read()
+    text = f.read()                 # kept: RECONCILE (6a) re-reads `text`
 
-ref_section = re.search(r'## References\n(.*)', text, re.DOTALL)
-ref_block = ref_section.group(1) if ref_section else ""
-
-REFS = {}
-for m in re.finditer(r'\[@([^\]]+)\]:\s*(.+?)(?=\n\[@|\Z)', ref_block, re.DOTALL):
-    slug = m.group(1).strip()
-    citation_text = ' '.join(m.group(2).split())
-    doi_match = re.search(r'10\.\d{4,}/\S+', citation_text)
-    doi = doi_match.group(0).rstrip('.,)') if doi_match else None
-    REFS[slug] = {'citation_text': citation_text, 'doi': doi}
-
+REFS = parse_references(text)       # {slug: {'citation_text', 'doi'}}
 print(f"Parsed {len(REFS)} references")
 ```
 
@@ -285,24 +292,11 @@ seen_dois = {}  # doi → first slug
 Use `mailto=yijisoo@gmail.com` in User-Agent to access CrossRef polite pool:
 
 ```python
-import urllib.request
-
-UA = "research-draft/1.0 (mailto:yijisoo@gmail.com)"
-
-def crossref_by_doi(doi):
-    req = urllib.request.Request(f"https://api.crossref.org/works/{doi}")
-    req.add_header("User-Agent", UA)
-    return json.loads(urllib.request.urlopen(req, timeout=10).read())['message']
-
-def crossref_by_title(title_words):
-    import urllib.parse
-    q = urllib.parse.quote(title_words)
-    req = urllib.request.Request(
-        f"https://api.crossref.org/works?query={q}&rows=3"
-    )
-    req.add_header("User-Agent", UA)
-    results = json.loads(urllib.request.urlopen(req, timeout=10).read())
-    return results['message']['items']
+from pipeline.crossref import (
+    crossref_by_doi, crossref_by_title, jaccard, author_matches, year_matches,
+)
+# crossref_by_doi(doi) -> message dict; crossref_by_title(words) -> items list.
+# Both use the CrossRef polite pool (mailto User-Agent).
 ```
 
 **Confidence threshold for title-search fallback:** accept a result only if:
@@ -310,119 +304,76 @@ def crossref_by_title(title_words):
 - Year matches (±1 year)
 - Title Jaccard similarity ≥ 0.65 (token overlap)
 
-```python
-STOPWORDS = {'a','an','the','of','in','and','or','for','to','on','with','by',
-             'from','is','are','was','were','this','that','be','as','at'}
-
-def jaccard(a, b):
-    """Token Jaccard similarity — lowercase, stopwords removed, punctuation stripped."""
-    def tokens(s):
-        return {w for w in re.findall(r'[a-z0-9]+', s.lower()) if w not in STOPWORDS}
-    sa, sb = tokens(a), tokens(b)
-    return len(sa & sb) / len(sa | sb) if (sa | sb) else 0.0
-
-def author_matches(slug, crossref_authors):
-    # slug format: author-year-keyword; first token is last name
-    slug_author = slug.split('-')[0].lower()
-    for a in crossref_authors:
-        if slug_author in a.get('family', '').lower():
-            return True
-    return False
-
-def year_matches(slug, crossref_year):
-    try:
-        slug_year = int(slug.split('-')[1])
-        return abs(slug_year - crossref_year) <= 1
-    except (IndexError, ValueError):
-        return True  # no year in slug — don't filter
-```
+`jaccard`, `author_matches`, and `year_matches` are imported from
+`pipeline.crossref` (above): token Jaccard with stopwords removed; first-author
+surname containment; year within ±1 (no year in slug → don't filter).
 
 ### 2e. Map CrossRef item type to Zotero item type
 
 ```python
-CROSSREF_TO_ZOTERO_TYPE = {
-    "journal-article":     "journalArticle",
-    "proceedings-article": "conferencePaper",
-    "book-chapter":        "bookSection",
-    "posted-content":      "preprint",
-    "book":                "book",
-    "dissertation":        "thesis",
-    "report":              "report",
-    "dataset":             "dataset",
-}
-ZOTERO_FIELD_IDS = {
-    "journalArticle":   {'title':110,'publicationTitle':12,'DOI':26,'volume':4,'issue':5,'pages':10,'date':14},
-    "conferencePaper":  {'title':110,'proceedingsTitle':93,'DOI':26,'place':7,'date':14},
-    "bookSection":      {'title':110,'bookTitle':86,'DOI':26,'publisher':8,'date':14},
-    "preprint":         {'title':110,'repository':116,'DOI':26,'date':14},
-    "book":             {'title':110,'publisher':8,'place':7,'date':14,'ISBN':11},
-    "thesis":           {'title':110,'university':184,'date':14},
-    "report":           {'title':110,'institution':184,'date':14},
-    "dataset":          {'title':110,'DOI':26,'date':14},
-}
-# fallback for unknown types
-DEFAULT_FIELD_IDS = {'title':110,'DOI':26,'date':14}
+from pipeline.itemtype import (
+    resolve_item_type, CROSSREF_TO_ZOTERO_TYPE, ZOTERO_FIELD_IDS, DEFAULT_FIELD_IDS,
+)
+# Use resolve_item_type(crossref_type, openalex_type=None) to pick the Zotero
+# itemType. It NEVER returns 'webpage' — unknown/missing types fall back to
+# journalArticle (this is what fixed the SSRN/RAND "webpage" bug).
 ```
 
-### 2f. Insert items into Zotero SQLite
+### 2f. Match-or-insert items in Zotero SQLite
+
+**Critical**: for each resolved reference, first check whether a matching
+item already exists in the collection (from Stage 2b'). If yes, **merge any
+net-new metadata into the existing item** and reuse its key — do not insert
+a duplicate. If no match, insert.
+
+Matching policy (in order):
+1. DOI exact match (case-insensitive) → match.
+2. (normalized title, first-author last name, year-prefix) match → match.
+3. Otherwise → no match; insert new.
+
+Merge policy: only overwrite a field on the existing item if the existing
+field is empty AND ours has a value. Never overwrite user-curated metadata.
+
+All match / merge / insert logic lives in `pipeline.zotero_db.match_or_insert`
+(imported above). It applies the policy: DOI exact → match; else
+(normalized title, first-author last, year-prefix) → match; else insert. Merges
+only fill empty fields (never overwrite user-curated metadata); inserts mint a
+valid-alphabet key and store year+journal (the alias fix), so title+author+year
+dedup works on the next run.
 
 ```python
-def upsert_value(c, val):
-    row = c.execute("SELECT valueID FROM itemDataValues WHERE value=?", (val,)).fetchone()
-    if row: return row['valueID']
-    c.execute("INSERT INTO itemDataValues (value) VALUES (?)", (val,))
-    return c.lastrowid
-
-def insert_zotero_item(c, r, collection_id, rand_key):
-    item_key = rand_key()
-    type_id = c.execute(
-        "SELECT itemTypeID FROM itemTypes WHERE typeName=?", (r['item_type'],)
-    ).fetchone()['itemTypeID']
-
-    c.execute(
-        "INSERT INTO items (itemTypeID, key, dateAdded, dateModified, "
-        "clientDateModified, libraryID) "
-        "VALUES (?,?,datetime('now'),datetime('now'),datetime('now'),1)",
-        (type_id, item_key)
-    )
-    item_id = c.lastrowid
-
-    field_ids = ZOTERO_FIELD_IDS.get(r['item_type'], DEFAULT_FIELD_IDS)
-    for field_name, fid in field_ids.items():
-        value = r.get(field_name, '')
-        if not value: continue
-        vid = upsert_value(c, str(value))
-        c.execute("INSERT INTO itemData (itemID, fieldID, valueID) VALUES (?,?,?)",
-                  (item_id, fid, vid))
-
-    for order, a in enumerate(r.get('authors', [])):
-        first, last = a['first'], a['last']
-        ex = c.execute(
-            "SELECT creatorID FROM creators WHERE firstName=? AND lastName=? AND fieldMode=0",
-            (first, last)
-        ).fetchone()
-        cid = ex['creatorID'] if ex else None
-        if not cid:
-            c.execute("INSERT INTO creators (firstName, lastName, fieldMode) VALUES (?,?,0)",
-                      (first, last))
-            cid = c.lastrowid
-        c.execute(
-            "INSERT INTO itemCreators (itemID, creatorID, creatorTypeID, orderIndex) "
-            "VALUES (?,?,1,?)", (item_id, cid, order)
-        )
-
-    c.execute(
-        "INSERT INTO collectionItems (collectionID, itemID, orderIndex) VALUES (?,?,?)",
-        (collection_id, item_id, item_id)
-    )
-    return item_key
+SLUG_TO_KEY, match_log = match_or_insert(
+    c, citations_data, collection_id, existing_by_doi, existing_by_tay
+)
+for slug, status, key, changes in match_log:
+    if status.startswith('matched'):
+        merged = f" (+ merged: {', '.join(changes)})" if changes else ""
+        print(f"  [{status}] {slug} -> {key}{merged}")
+    else:
+        print(f"  [insert]      {slug} -> {key}")
 ```
 
-Credential stripping from CrossRef `given` field (e.g. `"PhD, Jennifer N."`):
+`clean_given` (also in `pipeline.zotero_db`, imported above) strips a leading
+credential from a CrossRef `given` name (e.g. `"Prof. Jennifer N." -> "Jennifer N."`)
+when building author records.
+
+### 2f'. Normalize newly-inserted titles to Title Case
+
+CrossRef returns mixed casing (some sentence case, some title case). Apply
+Chicago-style Title Case to titles of items we just inserted (not to
+pre-existing items — those are user-curated). Lowercase set is articles +
+conjunctions + all common prepositions; preserve all-caps acronyms (≥ 2
+letters), preserve internal-cap words (ChatGPT, McAdams, LLMs), preserve
+possessives.
+
+`apply_title_case_to_inserted` (in `pipeline.zotero_db`, imported above) applies
+Chicago title-case to the titles of items we just INSERTED only (never matched /
+user-curated items), preserving acronyms, internal caps, ordinals, and
+possessives. Returns the list of `(key, new_title)` it changed.
+
 ```python
-import re
-def clean_given(given):
-    return re.sub(r'^[A-Z][a-z]+\.,?\s*', '', given).strip()
+fixed = apply_title_case_to_inserted(c, match_log)
+print(f"Title-cased {len(fixed)} newly-inserted titles")
 ```
 
 ### 2g. Write slug-to-key.json and citations.json atomically
@@ -654,34 +605,16 @@ Uses structured extraction — no persona roleplay.
 ### 6a. Extract citation contexts
 
 ```python
-paragraphs = [p.strip() for p in text.split('\n\n') if p.strip()]
+import sys, os
+PAPERPROOF = os.environ.get("PAPERPROOF", os.path.expanduser("~/devel/paperproof"))
+sys.path.insert(0, os.path.join(PAPERPROOF, "src"))  # tested pipeline modules
+from pipeline.reconcile import extract_citation_contexts, safe_parse, evidence_present_in_pdf
 
-CITATION_CONTEXTS = []
-for para in paragraphs:
-    # Match both [@slug] and [@ZOTERO_KEY] anchors
-    keys_in_para = re.findall(r'@([A-Z0-9]{8}|[a-z][a-z0-9-]+)', para)
-    # Resolve slugs to keys via slug-to-key.json
-    resolved_keys = []
-    for k in set(keys_in_para):
-        if len(k) == 8 and k.isupper():
-            resolved_keys.append(k)
-        else:
-            zk = SLUG_TO_KEY.get(k)
-            if zk and not zk.startswith('UNVERIFIED_'):
-                resolved_keys.append(zk)
-
-    for key in resolved_keys:
-        CITATION_CONTEXTS.append({
-            'zotero_key':  key,
-            'paragraph':   para,
-            'title':       citations_data[key].get('title', ''),
-            'authors':     citations_data[key].get('authors', []),
-            'year':        citations_data[key].get('year', ''),
-            'doi':         citations_data[key].get('doi', ''),
-            'pdf_path':    citations_data[key].get('pdf_path'),
-            'pdf_text_chars': citations_data[key].get('pdf_text_chars', 0),
-            'scan_only':   citations_data[key].get('scan_only', False),
-        })
+# text / SLUG_TO_KEY / citations_data are in scope from CITE; if running RECONCILE
+# fresh, reload them from white-paper.md / slug-to-key.json / citations.json first.
+# extract_citation_contexts builds one context per resolved [@anchor] per
+# paragraph (8-char keys kept as-is; slugs resolved, UNVERIFIED_ dropped).
+CITATION_CONTEXTS = extract_citation_contexts(text, SLUG_TO_KEY, citations_data)
 ```
 
 **Multi-citation paragraphs:** when a paragraph contains N citations, create N
@@ -760,48 +693,19 @@ misleading composite claim."
 
 ### 6c. Validate and apply rewrites
 
+`safe_parse(raw)` (in `pipeline.reconcile`, imported in 6a) tolerantly parses a
+subagent's JSON output (stripping ``` fences), returning a `parse_error` record
+on failure rather than raising.
+
+**Verify evidence is real** (post-processing): `evidence_present_in_pdf(evidence,
+pdf_path)` (same module) returns True only when the quoted evidence's content-word
+overlap with the PDF's `pdftotext` output is ≥ 0.80.
+
 ```python
-import json as _json
-
-def safe_parse(raw):
-    """Parse JSON from subagent output, strip markdown fences if present."""
-    raw = raw.strip()
-    if raw.startswith('```'):
-        raw = re.sub(r'^```[a-z]*\n?', '', raw)
-        raw = re.sub(r'\n?```$', '', raw)
-    try:
-        return _json.loads(raw)
-    except _json.JSONDecodeError:
-        return {'zotero_key': '?', 'status': 'parse_error',
-                'explanation': raw[:100], 'evidence': None,
-                'proposed_rewrite': None}
-```
-
-**Verify evidence is real** (post-processing):
-```python
-def evidence_present_in_pdf(evidence, pdf_path):
-    """Check that the quoted evidence actually appears in the extracted text."""
-    if not evidence or not pdf_path:
-        return False
-    import subprocess, unicodedata, re as _re
-
-    raw = subprocess.run(
-        ['pdftotext', pdf_path, '-'],
-        capture_output=True, text=True, errors='replace'
-    ).stdout
-
-    def normalize(s):
-        # Normalize unicode (ligatures, accents), lowercase, strip punctuation
-        s = unicodedata.normalize('NFKD', s)
-        s = s.encode('ascii', 'ignore').decode('ascii')
-        return set(_re.findall(r'[a-z0-9]+', s.lower())) - STOPWORDS
-
-    ev_words = normalize(evidence)
-    text_words = normalize(raw)
-    if not ev_words:
-        return False
-    overlap = len(ev_words & text_words) / len(ev_words)
-    return overlap >= 0.80
+parsed = safe_parse(subagent_output)
+if not evidence_present_in_pdf(parsed.get("evidence"), context["pdf_path"]):
+    parsed["status"] = "unverifiable"   # downgrade + null the evidence below
+    parsed["evidence"] = None
 ```
 
 If evidence fails the check, downgrade to `"unverifiable"` and null the evidence.
@@ -918,6 +822,26 @@ in the white paper itself during the editing workflow.
 Keeps the Zotero library clean and auditable. Collections can be reorganized
 via the Zotero UI later. The collection key is committed to git so it can be
 referenced across sessions.
+
+**Why dedupe-aware insertion (Stages 2b' and 2f):**
+The target collection may already contain items from earlier work on the
+same topic — manual additions, prior pipeline runs, items the user has
+hand-curated with attachments and tags. A naive "always-insert" Stage 2
+creates duplicates that pollute the collection and force the user to
+manually merge later. The match-then-merge policy (DOI exact match first,
+then normalized title + first-author + year) reuses existing items by their
+Zotero key, copies *only* net-new metadata into them (never overwrites
+user-curated values), and emits a clean `slug-to-key.json` that points slugs
+at the surviving items. Stage 2f' applies Chicago-style Title Case only to
+items the pipeline *just inserted* — user-curated titles are left alone.
+
+**Title-case convention:**
+Chicago-style — lowercase all articles, conjunctions, and prepositions
+regardless of length; force-cap the first word of the title and the first
+word after a colon; preserve all-caps acronyms (≥ 2 letters) and any word
+with internal uppercase (ChatGPT, McAdams, LLMs); preserve ordinal suffixes
+(21st, not 21St). See `capitalize_word()` / `title_case()` in
+`pipeline.titlecase` (applied in Stage 2f') for the canonical implementation.
 
 **Why deferred SQLite (all writes at Stage 2, then closed):**
 The Zotero local API is GET-only. `connector/saveItems` creates standalone

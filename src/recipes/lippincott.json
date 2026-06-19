@@ -1,0 +1,30 @@
+{
+  "publisher_id": "lippincott",
+  "name": "Lippincott Williams & Wilkins (Wolters Kluwer)",
+  "hostname_patterns": [
+    "journals.lww.com",
+    "journals-lww-com.*"
+  ],
+  "subscription_check": {
+    "has_access_markers": [
+      "selector:a.ej-article-fulltextLinks-pdf",
+      "selector:a[href*='Fulltext']",
+      "text:Download to PDF"
+    ],
+    "no_access_markers": [
+      "text:Get access",
+      "text:Buy article"
+    ]
+  },
+  "pdf_strategies": [
+    {
+      "method": "click_selector",
+      "selector": "a.ej-article-fulltextLinks-pdf, a[href*='Fulltext']",
+      "description": "Lippincott's PDF download link"
+    }
+  ],
+  "rate_limit_seconds": 3,
+  "known_issues": [],
+  "verified_at": "2026-05-18",
+  "verified_examples": []
+}

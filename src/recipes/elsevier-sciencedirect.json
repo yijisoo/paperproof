@@ -1,0 +1,62 @@
+{
+  "publisher_id": "elsevier-sciencedirect",
+  "name": "Elsevier ScienceDirect",
+  "hostname_patterns": [
+    "www.sciencedirect.com",
+    "www-sciencedirect-com.*",
+    "linkinghub.elsevier.com",
+    "linkinghub-elsevier-com.*"
+  ],
+  "doi_prefixes": ["10.1016/"],
+  "subscription_check": {
+    "has_access_markers": [
+      "selector:a.link-button.accessbar-utility-component",
+      "text:View PDF",
+      "text:Download PDF"
+    ],
+    "no_access_markers": [
+      "text:does not subscribe",
+      "text:Access through your organization",
+      "text:Purchase PDF"
+    ]
+  },
+  "pdf_strategies": [
+    {
+      "method": "click_selector",
+      "selector": "a.link-button.accessbar-utility-component[href*='/pdfft']",
+      "description": "Click 'View PDF' which leads to /pdfft (may trigger S3 flow on path_prefix proxy)"
+    },
+    {
+      "method": "special_flow",
+      "flow_id": "elsevier_s3_pdfft",
+      "description": "For path_prefix proxies: open /pdfft in new tab, wait ~20s for CFTS+S3 redirect, fetch S3 URL with credentials"
+    }
+  ],
+  "rate_limit_seconds": 4,
+  "known_issues": [
+    "subscription_varies_by_journal",
+    "cloudflare_turnstile_on_pdfft",
+    "linkinghub_redirect_chain",
+    "s3_pdfft_bounces_when_no_subscription",
+    "anti_bot_detection_via_cra_js_challenge"
+  ],
+  "strategy_when_known_issue": {
+    "cloudflare_turnstile_on_pdfft": "skip_with_reason"
+  },
+  "skip_reason": "ScienceDirect's /pdfft endpoint is gated by Cloudflare Turnstile plus anti-bot detection; a headless fetch cannot pass it (confirmed 2026-06-19). Policy: record Turnstile providers and skip rather than burn ~2.5 min/item — route these to needs-login.md for manual download in an authenticated browser.",
+  "verified_at": "2026-06-19",
+  "verified_examples": [
+    {"doi": "10.1016/S0065-2601(02)80008-9", "result": "no_subscription", "note": "Kruglanski 2002 — KAIST does not subscribe to this Advances chapter. Subscription marker 'does not subscribe' correctly fires AFTER linkinghub redirect settles."},
+    {"doi": "10.1016/j.apergo.2016.06.001", "result": "failed:anti_bot", "note": "Naikar 2017 — KAIST has access (View PDF button visible, subscription_check passed). But the pdfft flow gets bounced by Elsevier's anti-bot: Turnstile auto-solves, then Elsevier redirects to /article/pii/<PII>?ref=cra_js_challenge&fr=RR-16 (back to the abstract page). Real Chrome (Claude-in-Chrome via MCP) DOES get the PDF; Playwright is detected as automated and refused. Workaround: drive the foreground browser via Claude-in-Chrome MCP for this one paper, OR use playwright-extra with stealth plugin."}
+  ],
+  "lessons": [
+    "linkinghub-elsevier-com is a JS-redirect-only host. After page.goto, you must waitForLoadState('networkidle') + 2s before reading the page; otherwise subscription_check throws 'Execution context was destroyed' as the JS redirect fires mid-evaluate.",
+    "Subscription detection MUST happen on the post-redirect www-sciencedirect-com URL, not on linkinghub.",
+    "The 'does not subscribe' text appears in body innerText on no-access pages — reliable marker.",
+    "S3 pdfft flow: when KAIST subscribes AND Playwright is NOT detected as a bot, /pdfft redirects through Cloudflare Turnstile (~5-15s auto) to a pdf.sciencedirectassets.com URL (X-Amz-Expires=300s).",
+    "The pdfft URL must be page-extracted (it contains an md5= query param that Elsevier requires). Constructing /pdfft?_cb=<ts> manually gets a stub that doesn't proceed past Turnstile.",
+    "Direct context.request.get() on pdfft URLs returns HTTP 403 + 835KB of Turnstile HTML — cookies alone aren't enough; a real browser must solve the challenge.",
+    "Anti-bot detection: even when Turnstile auto-solves in headless Playwright, Elsevier can detect automation and redirect back to /article/pii/<PII>?ref=cra_js_challenge — content access denied without overt error. This is publisher-specific anti-bot tuning targeting headless Chromium signatures.",
+    "Mitigation for CFTS-protected Elsevier content: (a) drive a real Chrome via Claude-in-Chrome MCP for the specific failing items; (b) use playwright-extra with stealth plugin to mask automation signals; (c) ask the user to manually open the article in their browser and save the PDF."
+  ]
+}

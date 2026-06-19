@@ -1,0 +1,44 @@
+{
+  "publisher_id": "acm",
+  "name": "ACM Digital Library",
+  "hostname_patterns": [
+    "dl.acm.org",
+    "dl-acm-org.*"
+  ],
+  "doi_prefixes": ["10.1145/"],
+  "subscription_check": {
+    "has_access_markers": [
+      "selector:a[href*='/doi/pdf/']",
+      "text:View PDF",
+      "text:Download PDF"
+    ],
+    "no_access_markers": [
+      "text:Get Access",
+      "text:Get access"
+    ]
+  },
+  "pdf_strategies": [
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/pdf/{doi}?download=true",
+      "description": "ACM direct PDF endpoint with download trigger"
+    },
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/pdf/{doi}",
+      "description": "ACM direct PDF endpoint without query"
+    }
+  ],
+  "rate_limit_seconds": 3,
+  "known_issues": [],
+  "verified_at": "2026-06-19",
+  "verified_examples": [
+    {"doi": "10.1145/3613904.3641936", "result": "ok", "size_kb": 1304, "note": "CHI 2024. /doi/pdf/{doi}?download=true, first strategy."},
+    {"doi": "10.1145/3706598.3713778", "result": "ok", "size_kb": 1670, "note": "CHI 2025. Same strategy."}
+  ],
+  "lessons": [
+    "Through KAIST EZproxy the article resolves to dl-acm-org.libra.kaist.ac.kr; the canonical host is dl.acm.org. The runner matches the proxied host via the dl-acm-org.* glob.",
+    "PDF lives at /doi/pdf/{doi} (DOI kept verbatim, slash preserved); the page's own 'Download PDF' button adds ?download=true. Confirmed in Chrome the URL serves the PDF directly (no Cloudflare/interstitial) when the EZproxy session is authenticated.",
+    "'View PDF' / 'Download PDF' present on the article page indicates subscription access; 'Get Access' indicates none."
+  ]
+}

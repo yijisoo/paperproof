@@ -1,0 +1,23 @@
+{
+  "publisher_id": "science",
+  "name": "Science (AAAS)",
+  "hostname_patterns": ["www.science.org", "www-science-org.*"],
+  "doi_prefixes": ["10.1126/"],
+  "subscription_check": {
+    "has_access_markers": ["selector:a[href*='/doi/pdf/']", "selector:a[href*='/doi/epdf/']", "text:View PDF", "text:Download PDF"],
+    "no_access_markers": ["text:Get Access", "text:Purchase", "text:Sign in to read"]
+  },
+  "pdf_strategies": [
+    {"method": "url_pattern", "template": "https://{host}/doi/pdf/{doi}?download=true", "description": "Atypon direct PDF"},
+    {"method": "url_pattern", "template": "https://{host}/doi/pdf/{doi}", "description": "Atypon direct PDF (no query)"},
+    {"method": "url_pattern", "template": "https://{host}/doi/epdf/{doi}", "description": "EPDF fallback"}
+  ],
+  "rate_limit_seconds": 3,
+  "known_issues": [],
+  "verified_at": "2026-06-19",
+  "verified_examples": [
+    {"doi": "10.1126/science.1207745", "result": "ok", "size_kb": 167},
+    {"doi": "10.1126/science.1193147", "result": "ok", "size_kb": 300}
+  ],
+  "lessons": ["AAAS Science is on the Atypon platform; same /doi/pdf/{doi} pattern as ACM/SAGE/Wiley. Proxied host www-science-org.libra.kaist.ac.kr. Verified 2/2 (2026-06-19)."]
+}

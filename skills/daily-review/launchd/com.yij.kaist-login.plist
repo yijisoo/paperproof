@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  KAIST login window (issue #6). Fires at 22:30 local time and opens a headed
+  Playwright browser to the KAIST EZproxy login so you authenticate (incl. MFA)
+  before bed. The session persists to ~/.paperproof/sessions/kaist/ and is reused
+  headlessly by the 23:00 run. You type the credentials; nothing automated does.
+  As a LaunchAgent it runs in your GUI session, so the window can appear on screen.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.yij.kaist-login</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>-lc</string>
+        <string>node /Users/yij/devel/paperproof/src/login.mjs --session kaist</string>
+    </array>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key><integer>22</integer>
+        <key>Minute</key><integer>30</integer>
+    </dict>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/Users/yij/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>/Users/yij/.paperproof/daily-review/kaist-login.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/yij/.paperproof/daily-review/kaist-login.log</string>
+
+    <key>RunAtLoad</key>
+    <false/>
+</dict>
+</plist>

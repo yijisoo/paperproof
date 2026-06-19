@@ -167,6 +167,12 @@ Override the URL the skill navigates to when checking proxy authentication. Defa
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `~/.paperproof/config.json not found` | Config file missing | Create it per instructions above |
+| Runner redirects every item to SSO | `storageState.json` missing or session cookies expired | Re-run `node src/login.mjs --session <name>`. Make sure you reach the actual journal article page (not SSO) before closing — see LESSONS.md §1.2. |
+| `storageState.json` save fails | login.mjs ran but browser closed before any navigation completed | Reopen with login.mjs; navigate to the proxied article URL it opens; wait for full article load before closing. |
+| `chromewebdata` hostname in run log | Chrome can't render the publisher's response | Recipe's `doi_prefixes` should rescue. If not, add the DOI prefix to the relevant recipe. |
+| Runner returns `proxy_bypass_unknown_publisher` | Hostname leaves the proxy + no recipe matches the public host | If publisher is APA: known limitation, see APA recipe `skip_reason`. Otherwise, run `recipe_builder.mjs --doi <doi>` to record the page state. |
+| Subscription correctly detected but for the wrong reason | has_access marker fired before no_access was checked | Already fixed in runner — no_access markers ALWAYS check first. If you see this, file a bug. |
+| Old SICI-style DOI fails (contains `<`, `>`, `;`) | URL not encoded | Recipe should use `{doi_url_safe}` placeholder. If you see a recipe using `{doi}` with old DOIs failing, update the recipe. |
 | Auth check fails / redirects to login | Wrong `proxy_prefix` or `login_url` | Confirm proxy URL by logging in manually |
 | PDF downloads but renders as login page | Wrong `proxy_style` | Switch between `query_param` and `path_prefix` |
 | PDF downloads but renders as login page (query_param) | Encoding mismatch | Set `"proxy_encode_target": false` |
@@ -174,3 +180,15 @@ Override the URL the skill navigates to when checking proxy authentication. Defa
 | `pdftotext: command not found` | poppler not installed | Install poppler (see Prerequisites) |
 | Zotero DB not found | Non-standard Zotero location | Set `zotero_db_path` in config |
 | `proxy_test_url` page not accessible | Institution doesn't subscribe | Set `proxy_test_url` to a DOI you have access to |
+| Runner runs but Chrome window visible on screen | `--headed` was passed, or no `--window-position` arg | Default behavior is off-screen (`--window-position=10000,10000`). Don't pass `--headed` for normal runs. |
+
+---
+
+## Operational lessons
+
+See `LESSONS.md` for the full record. Quick reference:
+
+1. **Session cookies (the #1 gotcha)**: KAIST and similar SSO setups use cookies with no `Expires` field. Persistent context directories on disk don't preserve them; you must export `storageState.json` while the browser is still open. Both `login.mjs` and `runner.mjs` handle this — but if you write a new tool, remember to use `context.storageState({ path })`.
+2. **Login canary navigation**: log in by navigating through a real proxied article URL, not just the proxy root. The libra-style per-publisher cookies are only issued after a successful proxied request completes.
+3. **Recipe iteration**: when a publisher changes its markup or URL patterns, update the recipe JSON — don't change the runner code. `recipe_builder.mjs` is the recommended way to observe and update.
+4. **DOI prefix is NOT publisher**: don't add registrant prefixes (e.g., 10.1037 = APA) as `doi_prefixes` unless you've verified that prefix's articles are actually hosted on the recipe's host. Many APA-registered DOIs are SAGE-published.

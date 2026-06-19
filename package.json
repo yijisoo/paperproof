@@ -19,5 +19,8 @@
     "hallucination"
   ],
   "author": "Ji Soo Yi",
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "playwright": "^1.60.0"
+  }
 }

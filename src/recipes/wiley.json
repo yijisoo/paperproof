@@ -1,0 +1,51 @@
+{
+  "publisher_id": "wiley",
+  "name": "Wiley Online Library",
+  "hostname_patterns": [
+    "onlinelibrary.wiley.com",
+    "onlinelibrary-wiley-com.*"
+  ],
+  "doi_prefixes": ["10.1002/", "10.1111/", "10.1046/"],
+  "subscription_check": {
+    "has_access_markers": [
+      "selector:a[href*='/doi/pdf/']",
+      "selector:a[href*='/doi/epdf/']",
+      "selector:a[title*='PDF']",
+      "text:PDF"
+    ],
+    "no_access_markers": [
+      "text:Get access",
+      "text:Check Access",
+      "text:Restricted access"
+    ]
+  },
+  "pdf_strategies": [
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/pdfdirect/{doi_url_safe}?download=true",
+      "description": "Wiley's direct PDF URL with download trigger (handles special chars in DOI)"
+    },
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/pdf/{doi_url_safe}",
+      "description": "Legacy /doi/pdf/ pattern"
+    },
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/epdf/{doi_url_safe}",
+      "description": "EPDF fallback"
+    }
+  ],
+  "rate_limit_seconds": 3,
+  "known_issues": ["old_sici_dois_need_encoding", "ancient_papers_may_lack_pdf"],
+  "verified_at": "2026-05-19",
+  "verified_examples": [
+    {"doi": "10.1111/j.1756-8765.2010.01113.x", "result": "ok", "size_kb": 260, "note": "Tversky 2011 Topics in Cognitive Science — modern DOI, no special chars. /doi/pdfdirect/ pattern works first try."},
+    {"doi": "10.1002/1097-4679(196404)20:2<200::AID-JCLP2270200203>3.0.CO;2-U", "result": "failed:all_strategies_failed", "note": "Crumbaugh 1964 J Clinical Psych — old SICI-style DOI. URL encoding now works (chars <, >, ; encoded as %3C %3E %3B). All 3 strategies returned non-PDF responses. The 1964 paper may not have a PDF available on Wiley's platform at all — verify via the article page manually."}
+  ],
+  "lessons": [
+    "Wiley accepts URL-encoded slashes and other chars in DOI path. Use {doi_url_safe} placeholder (encodes <, >, ;, etc. but preserves /).",
+    "Pre-1990 papers sometimes don't have PDFs on Wiley's modern platform even when the journal does — the article page may only show abstract + 'Request reprint'. Detect by inspecting article page for any /doi/pdf/ link before trying URL patterns.",
+    "/doi/pdfdirect/ is the preferred modern endpoint; /doi/pdf/ falls back for older articles; /doi/epdf/ is a paginated viewer fallback."
+  ]
+}

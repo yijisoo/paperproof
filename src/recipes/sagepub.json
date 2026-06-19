@@ -1,0 +1,52 @@
+{
+  "publisher_id": "sagepub",
+  "name": "SAGE Journals",
+  "hostname_patterns": [
+    "journals.sagepub.com",
+    "journals-sagepub-com.*"
+  ],
+  "subscription_check": {
+    "has_access_markers": [
+      "selector:a[href*='/doi/pdf/']",
+      "selector:a[href*='/doi/reader/']",
+      "text:Download PDF",
+      "text:View PDF"
+    ],
+    "no_access_markers": [
+      "text:Access through your institution",
+      "text:Get access",
+      "text:Purchase access"
+    ]
+  },
+  "pdf_strategies": [
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/pdf/{doi}?download=true",
+      "description": "Standard SAGE PDF URL with download hint"
+    },
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/pdf/{doi}",
+      "description": "Standard SAGE PDF URL (no query)"
+    },
+    {
+      "method": "url_pattern",
+      "template": "https://{host}/doi/epdf/{doi}",
+      "description": "EPDF fallback"
+    }
+  ],
+  "rate_limit_seconds": 3,
+  "known_issues": ["subscription_varies_by_journal"],
+  "verified_at": "2026-05-19",
+  "verified_examples": [
+    {"doi": "10.1177/0956797614531799", "result": "ok",              "size_kb": 127,  "note": "Hill 2014 Psychological Science (SAGE)"},
+    {"doi": "10.1177/1745691617707315", "result": "ok",              "size_kb": 141,  "note": "Pennebaker 2018 Perspectives (SAGE)"},
+    {"doi": "10.1037/1089-2680.5.2.100","result": "ok",              "size_kb": 2306, "note": "McAdams 2001 Review of General Psychology — DOI starts 10.1037 (APA prefix) but Review of Gen Psych IS published by SAGE; hostname-match works correctly"},
+    {"doi": "10.3233/jad-210364",       "result": "ok",              "size_kb": 384,  "note": "Sutin 2021 J Alzheimer's Disease — KAIST proxy routes through SAGE-syndicated host despite IOS Press primary publisher"},
+    {"doi": "10.1177/002224298204600207","result": "no_subscription","note":          "Gutman 1982 J Marketing — text:'Get access' visible. KAIST does not subscribe to this older J Marketing content."}
+  ],
+  "lessons": [
+    "Sentinel marker 'a[href*=\"/doi/reader/\"]' is more reliable than 'Download PDF' text since the latter sometimes appears even on no-access pages.",
+    "Direct fetch of /doi/pdf/{doi}?download=true with credentials returns a real PDF (200 + %PDF magic). No need to click the page's PDF button."
+  ]
+}
