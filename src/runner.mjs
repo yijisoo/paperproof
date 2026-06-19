@@ -169,6 +169,19 @@ function fillTemplate(template, host, doi) {
     .replace(/\{doi\}/g, doi);
 }
 
+// A non-PDF response that is actually a Cloudflare Turnstile / "are you human?"
+// challenge. We do NOT try to defeat it (that's bot-detection evasion); we
+// record it so the provider can be skipped. Detected by the markers Cloudflare
+// injects into the challenge HTML.
+function looksLikeTurnstile(buf) {
+  const s = buf.slice(0, 6000).toString('utf-8').toLowerCase();
+  return s.includes('challenges.cloudflare.com')
+    || s.includes('cf-turnstile')
+    || s.includes('turnstile')
+    || s.includes('just a moment')
+    || (s.includes('cloudflare') && s.includes('verify you are human'));
+}
+
 async function tryUrlPattern(context, page, strategy, host, doi, outPath) {
   const url = fillTemplate(strategy.template, host, doi);
   log(`    url_pattern: ${url}`);
@@ -187,6 +200,9 @@ async function tryUrlPattern(context, page, strategy, host, doi, outPath) {
     return { ok: false, reason: 'too_small', size: buf.length, attempted_url: url };
   }
   if (buf.slice(0, 4).toString() !== '%PDF') {
+    if (looksLikeTurnstile(buf)) {
+      return { ok: false, reason: 'cloudflare_turnstile', size: buf.length, attempted_url: url };
+    }
     // Could be an HTML landing page — sniff body
     const head = buf.slice(0, 200).toString('utf-8').toLowerCase();
     const looksHtml = head.includes('<html') || head.includes('<!doctype');
@@ -305,6 +321,7 @@ async function tryElsevierS3Pdfft(context, page, outPath) {
       fs.writeFileSync(outPath, buf);
       return { ok: true, size: buf.length, source: 's3_via_listener' };
     }
+    if (looksLikeTurnstile(buf)) return { ok: false, reason: 'cloudflare_turnstile', size: buf.length };
     return { ok: false, reason: 's3_response_not_pdf', size: buf.length };
   } catch (e) {
     return { ok: false, reason: `s3_fetch_error: ${e.message}` };
@@ -312,6 +329,7 @@ async function tryElsevierS3Pdfft(context, page, outPath) {
 }
 
 async function runStrategies(context, page, recipe, host, doi, outPath) {
+  let sawTurnstile = false;
   for (const s of recipe.pdf_strategies || []) {
     let result;
     if (s.method === 'url_pattern') {
@@ -328,8 +346,9 @@ async function runStrategies(context, page, recipe, host, doi, outPath) {
       result = { ok: false, reason: `unknown_method: ${s.method}` };
     }
     if (result.ok) return { strategy: s, result };
+    if (result.reason === 'cloudflare_turnstile') sawTurnstile = true;
   }
-  return { strategy: null, result: { ok: false, reason: 'all_strategies_failed' } };
+  return { strategy: null, result: { ok: false, reason: sawTurnstile ? 'cloudflare_turnstile' : 'all_strategies_failed' } };
 }
 
 // -------------------- logging --------------------

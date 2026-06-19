@@ -40,7 +40,11 @@
     "s3_pdfft_bounces_when_no_subscription",
     "anti_bot_detection_via_cra_js_challenge"
   ],
-  "verified_at": "2026-05-19",
+  "strategy_when_known_issue": {
+    "cloudflare_turnstile_on_pdfft": "skip_with_reason"
+  },
+  "skip_reason": "ScienceDirect's /pdfft endpoint is gated by Cloudflare Turnstile plus anti-bot detection; a headless fetch cannot pass it (confirmed 2026-06-19). Policy: record Turnstile providers and skip rather than burn ~2.5 min/item — route these to needs-login.md for manual download in an authenticated browser.",
+  "verified_at": "2026-06-19",
   "verified_examples": [
     {"doi": "10.1016/S0065-2601(02)80008-9", "result": "no_subscription", "note": "Kruglanski 2002 — KAIST does not subscribe to this Advances chapter. Subscription marker 'does not subscribe' correctly fires AFTER linkinghub redirect settles."},
     {"doi": "10.1016/j.apergo.2016.06.001", "result": "failed:anti_bot", "note": "Naikar 2017 — KAIST has access (View PDF button visible, subscription_check passed). But the pdfft flow gets bounced by Elsevier's anti-bot: Turnstile auto-solves, then Elsevier redirects to /article/pii/<PII>?ref=cra_js_challenge&fr=RR-16 (back to the abstract page). Real Chrome (Claude-in-Chrome via MCP) DOES get the PDF; Playwright is detected as automated and refused. Workaround: drive the foreground browser via Claude-in-Chrome MCP for this one paper, OR use playwright-extra with stealth plugin."}
