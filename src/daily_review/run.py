@@ -23,7 +23,8 @@ LESSONS_SEED = (
 
 
 def run_pass(conn, ledger, ledger_path, reports_dir, lessons_path, date_str,
-             limit=None, tag_name=tagging.MARK_TAG, corrector=None, pending_path=None):
+             limit=None, tag_name=tagging.MARK_TAG, corrector=None, pending_path=None,
+             pdf_filler=None):
     """Run one pass over the worklist. Returns a summary dict.
 
     If `corrector` is given, it is called as corrector(conn, item_key) for each
@@ -37,7 +38,7 @@ def run_pass(conn, ledger, ledger_path, reports_dir, lessons_path, date_str,
 
     items = worklist.build_worklist(conn, ledger, limit=limit)
 
-    snapshots, processed, edits, queued_by_item = {}, [], [], {}
+    snapshots, processed, edits, queued_by_item, pdf_outcomes = {}, [], [], {}, []
     try:
         for w in items:
             if corrector is not None:
@@ -45,6 +46,8 @@ def run_pass(conn, ledger, ledger_path, reports_dir, lessons_path, date_str,
                 edits += [(w.key, f, old, new) for (f, old, new) in applied]
                 if queued:
                     queued_by_item[w.key] = queued
+            if pdf_filler is not None:
+                pdf_outcomes.append((w.key, pdf_filler(conn, w.key)["outcome"]))
             snapshots[w.key] = tagging.add_tag(conn, w.key, tag_name)
             processed.append((w.key, w.title, "marked"))
         conn.commit()
@@ -60,7 +63,9 @@ def run_pass(conn, ledger, ledger_path, reports_dir, lessons_path, date_str,
         for key, queued in queued_by_item.items():
             corrections_mod.append_to_queue(pending_path, date_str, key, queued)
     errors = list(getattr(corrector, "errors", []))
-    report.write_report(reports_dir, date_str, processed, errors=errors, edits=edits)
+    report.write_report(reports_dir, date_str, processed, errors=errors, edits=edits,
+                        pdf_outcomes=pdf_outcomes)
 
     return {"processed": len(processed), "auto_edits": len(edits),
-            "queued": sum(len(q) for q in queued_by_item.values()), "errors": len(errors)}
+            "queued": sum(len(q) for q in queued_by_item.values()), "errors": len(errors),
+            "pdf_attached": sum(1 for _, o in pdf_outcomes if o == "attached")}

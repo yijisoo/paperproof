@@ -25,8 +25,9 @@ for now; rename tracked in TODOS.md):
 ```
 ~/.paperproof/daily-review/
 ├── review-ledger.json       # itemKey -> {reviewed_date, dateModified_snapshot}
-├── reports/<YYYY-MM-DD>.md   # processed, auto-applied corrections, errors
+├── reports/<YYYY-MM-DD>.md   # processed, auto-applied corrections, PDFs, errors
 ├── pending-corrections.md    # corrections queued for /review-corrections (#7)
+├── needs-login.md            # paywalled/missing PDFs to grab interactively
 ├── lessons.md                # read at start, appended on every surprise
 └── backups/zotero-<YYYY-MM-DD>.sqlite
 ```
@@ -92,9 +93,48 @@ wrapper's job (you have standing permission for it). Do exactly this:
   re-appears in the worklist for another pass.
 - Re-running with no new/edited items processes nothing.
 
+## PDF gap-fill (issue #5)
+
+Missing PDFs are fetched with the existing `/fetch-pdfs` runner (OA + paywalled
+via the KAIST session) and attached as **stored copies** (linkMode=0, real bytes
+in `~/Zotero/storage/<KEY>/`, storageHash + storageModTime). The fetch transport
+is the runner; daily-review emits its worklist and attaches its results. Full
+nightly procedure with PDF fetch:
+
+1. **Quit Zotero** (`osascript -e 'quit app "Zotero"'`, poll `pgrep -x zotero`).
+2. **Emit the gap worklist** (read-only — PDF-less items, in review order, that
+   have a DOI):
+   ```bash
+   PYTHONPATH=<repo>/src python3 -m daily_review.nightly \
+     --db ~/Zotero/zotero.sqlite --state-dir ~/.paperproof/daily-review \
+     --date <YYYY-MM-DD> --limit 200 --emit-gaps /tmp/dr-gaps.json
+   ```
+3. **Run the fetch-pdfs runner** over that worklist, reusing the KAIST session
+   (the user logged in at ~22:30; this only reuses cookies, never credentials):
+   ```bash
+   node <repo>/src/runner.mjs --work /tmp/dr-gaps.json --out /tmp/dr-pdfs \
+     --recipes <repo>/src/recipes --session ~/.paperproof/sessions/kaist \
+     # writes ~/.paperproof/runs/<ts>/results.json
+   ```
+4. **Run the pass, attaching from the results** (backup → dry-run → live):
+   ```bash
+   PYTHONPATH=<repo>/src python3 -m daily_review.nightly \
+     --db ~/Zotero/zotero.sqlite --state-dir ~/.paperproof/daily-review \
+     --date <YYYY-MM-DD> --limit 200 --fetch-results ~/.paperproof/runs/<ts>/results.json
+   ```
+5. **Relaunch Zotero** (`open -a Zotero`).
+
+Behavior: each fetch attempt's outcome is recorded in the report; **scanned PDFs**
+(<500 non-whitespace chars from `pdftotext`) are attached but flagged
+`scanned_unverifiable` and **not counted as fetched**; items the runner couldn't
+get (paywalled/not-found) are appended to `needs-login.md` for an interactive
+session. No session-keepalive — attempts are logged and `lessons.md` accumulates
+the pattern over time (per the PRD decision).
+
+Without `--fetch-results`, the run does metadata + tagging only (no PDF fetch).
+
 ## Not in this slice
 
-- **PDF gap-fill** (OA + paywalled stored copies) — issue #5.
 - **Two Cowork schedules + 23:00–06:00 self-limit** — issue #6. Until then,
   bound each run with `--limit` and invoke it manually or from a single Cowork
   task.

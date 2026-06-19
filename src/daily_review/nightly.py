@@ -12,20 +12,66 @@ Order, per the binding rules in CLAUDE.md:
   3. Run the pass for real against the live DB (single atomic transaction).
 """
 import argparse
+import json
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 from pathlib import Path
 
 from . import backup as backup_mod
 from . import corrector as corrector_mod
 from . import ledger as ledger_mod
-from . import run, sources
+from . import pdf_gap, run, sources
 
 
 def _default_corrector():
     """Corrector wired to live CrossRef + OpenAlex (DOI lookups)."""
     return corrector_mod.make_corrector(sources.crossref_meta, sources.openalex_meta)
+
+
+def _pdftotext(pdf_path):
+    """Extract text via poppler's pdftotext. Returns "" on any failure (a missing
+    binary or unreadable PDF then reads as scanned/unverifiable, not a crash)."""
+    try:
+        out = subprocess.run(["pdftotext", str(pdf_path), "-"],
+                             capture_output=True, timeout=60)
+        return out.stdout.decode("utf-8", "ignore")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def emit_gaps(db_path, state_dir, out_path, limit=None):
+    """Write the fetch-pdfs runner worklist of PDF-less items (read-only)."""
+    state_dir, out_path = Path(state_dir), Path(out_path)
+    conn = _connect(db_path)
+    try:
+        ledger = ledger_mod.load_ledger(state_dir / "review-ledger.json")
+        work = pdf_gap.build_gap_worklist(conn, ledger, limit=limit)
+    finally:
+        conn.close()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(work, indent=2))
+    return work
+
+
+def load_fetch_results(results_path):
+    """Map {zotero_key: pdf_path} for the runner's successful downloads."""
+    entries = json.loads(Path(results_path).read_text())
+    return {e["zotero_key"]: e["pdf"] for e in entries
+            if e.get("status") == "ok" and e.get("pdf") and e.get("zotero_key")}
+
+
+def _make_pdf_filler(db_path, state_dir, results_path, date_str):
+    results = load_fetch_results(results_path)
+    storage_root = Path(db_path).resolve().parent / "storage"
+    return pdf_gap.make_pdf_filler(
+        fetch=lambda key, doi: results.get(key),
+        extract=_pdftotext,
+        storage_root=storage_root,
+        needs_login_path=Path(state_dir) / "needs-login.md",
+        date_str=date_str,
+    )
 
 
 def _connect(db_path):
@@ -56,7 +102,7 @@ def dry_run(db_path, ledger, date_str, limit=None):
             conn.close()
 
 
-def run_nightly(db_path, state_dir, date_str, limit=None):
+def run_nightly(db_path, state_dir, date_str, limit=None, pdf_filler=None):
     """Back up, dry-run, then run the pass live. Returns the live summary."""
     db_path = Path(db_path)
     state_dir = Path(state_dir)
@@ -76,6 +122,7 @@ def run_nightly(db_path, state_dir, date_str, limit=None):
             lessons_path=state_dir / "lessons.md",
             pending_path=state_dir / "pending-corrections.md",
             corrector=_default_corrector(),
+            pdf_filler=pdf_filler,
             date_str=date_str,
             limit=limit,
         )
@@ -91,10 +138,24 @@ def main(argv=None):
     parser.add_argument("--state-dir", required=True, help="daily-review state dir")
     parser.add_argument("--date", required=True, help="run date, YYYY-MM-DD")
     parser.add_argument("--limit", type=int, default=None, help="cap items this run")
+    parser.add_argument("--emit-gaps", metavar="PATH",
+                        help="write the fetch-pdfs runner worklist of PDF-less items and exit (read-only)")
+    parser.add_argument("--fetch-results", metavar="PATH",
+                        help="attach PDFs from a completed runner results.json")
     args = parser.parse_args(argv)
 
-    summary = run_nightly(args.db, args.state_dir, args.date, limit=args.limit)
-    print(f"daily-review {args.date}: processed {summary['processed']} item(s)")
+    if args.emit_gaps:
+        work = emit_gaps(args.db, args.state_dir, args.emit_gaps, limit=args.limit)
+        print(f"daily-review {args.date}: {len(work)} PDF-less item(s) → {args.emit_gaps}")
+        return 0
+
+    pdf_filler = None
+    if args.fetch_results:
+        pdf_filler = _make_pdf_filler(args.db, args.state_dir, args.fetch_results, args.date)
+
+    summary = run_nightly(args.db, args.state_dir, args.date, limit=args.limit, pdf_filler=pdf_filler)
+    print(f"daily-review {args.date}: processed {summary['processed']} item(s), "
+          f"{summary.get('pdf_attached', 0)} PDF(s) attached")
     return 0
 
 

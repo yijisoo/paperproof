@@ -218,6 +218,19 @@ def test_run_pass_applies_corrections_and_queues(db, tmp_path):
     assert "New Title" in (tmp_path / "reports" / "2026-06-19.md").read_text()
 
 
+def test_run_pass_records_pdf_outcomes_in_report(db, tmp_path):
+    _add_item(db, "PDF23456", "2026-06-15 00:00:00", "Needs a PDF")
+
+    def fake_filler(conn, key):
+        return {"outcome": "attached", "key": key}
+
+    summary = run.run_pass(db, ledger={}, ledger_path=tmp_path / "ledger.json",
+                           reports_dir=tmp_path / "reports", lessons_path=tmp_path / "lessons.md",
+                           pdf_filler=fake_filler, date_str="2026-06-19")
+    assert summary["pdf_attached"] == 1
+    assert "attached" in (tmp_path / "reports" / "2026-06-19.md").read_text()
+
+
 # ── nightly orchestration (backup → dry-run → live) ─────────────────────────────
 def test_dry_run_does_not_touch_live_db(tmp_path):
     db_path = tmp_path / "z.sqlite"
@@ -249,6 +262,57 @@ def test_run_nightly_backs_up_then_persists_to_live_and_state(tmp_path):
     assert (state / "review-ledger.json").exists()
     assert (state / "reports" / "2026-06-19.md").exists()
     assert list((state / "backups").glob("*.sqlite"))  # a backup was taken
+
+
+def test_main_emit_gaps_writes_runner_worklist(tmp_path):
+    import json
+    from pipeline import zotero_db as zdb
+    db_path = tmp_path / "z.sqlite"
+    conn = make_db(db_path)
+    c = conn.cursor()
+    c.execute("INSERT INTO items (itemTypeID, key, libraryID) VALUES (4,'GAP23456',1)")
+    iid = c.lastrowid
+    vid = zdb.upsert_value(c, "10.1/x")
+    c.execute("INSERT INTO itemData (itemID, fieldID, valueID) VALUES (?,26,?)", (iid, vid))
+    conn.commit()
+    conn.close()
+    out = tmp_path / "work.json"
+
+    rc = nightly.main(["--db", str(db_path), "--state-dir", str(tmp_path / "state"),
+                       "--date", "2026-06-19", "--emit-gaps", str(out)])
+
+    assert rc == 0
+    data = json.loads(out.read_text())
+    assert data[0]["zotero_key"] == "GAP23456" and data[0]["doi"] == "10.1/x"
+
+
+def test_main_fetch_results_attaches_downloaded_pdf(tmp_path):
+    import json
+    from pipeline import zotero_db as zdb
+    db_path = tmp_path / "z.sqlite"
+    conn = make_db(db_path)
+    c = conn.cursor()
+    c.execute("INSERT INTO items (itemTypeID, key, libraryID, dateModified) VALUES (4,'DLD23456',1,'2026-06-15 00:00:00')")
+    iid = c.lastrowid
+    vid = zdb.upsert_value(c, "10.1/x")
+    c.execute("INSERT INTO itemData (itemID, fieldID, valueID) VALUES (?,26,?)", (iid, vid))
+    conn.commit()
+    conn.close()
+    pdf = tmp_path / "DLD23456.pdf"
+    pdf.write_bytes(b"%PDF-1.4 body")
+    results = tmp_path / "results.json"
+    results.write_text(json.dumps([{"zotero_key": "DLD23456", "doi": "10.1/x",
+                                    "status": "ok", "pdf": str(pdf)}]))
+
+    rc = nightly.main(["--db", str(db_path), "--state-dir", str(tmp_path / "state"),
+                       "--date", "2026-06-19", "--fetch-results", str(results)])
+
+    assert rc == 0
+    live = sqlite3.connect(db_path)
+    n = live.execute("""SELECT COUNT(*) FROM itemAttachments ia JOIN items p ON ia.parentItemID=p.itemID
+                         WHERE p.key='DLD23456' AND ia.linkMode=0""").fetchone()[0]
+    live.close()
+    assert n == 1
 
 
 def test_nightly_cli_runs_end_to_end(tmp_path, capsys):
