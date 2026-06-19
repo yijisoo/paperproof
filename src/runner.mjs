@@ -244,6 +244,47 @@ async function tryClickSelector(context, page, strategy, outPath) {
   return { ok: true, size: buf.length };
 }
 
+// click_capture: click a button that yields the PDF via a server-signed URL,
+// either as a popup/new tab (e.g. Annual Reviews / Literatum docserver URLs with
+// expires+checksum that can't be pre-constructed) or as a download event. We
+// click, then take whichever fires and fetch/save the PDF.
+async function tryClickCapture(context, page, strategy, outPath) {
+  const sel = strategy.selector;
+  log(`    click_capture: ${sel}`);
+  const exists = await page.locator(sel).first().count().catch(() => 0);
+  if (!exists) return { ok: false, reason: 'selector_not_found', selector: sel };
+  const popupPromise = context.waitForEvent('page', { timeout: 30_000 }).catch(() => null);
+  const downloadPromise = page.waitForEvent('download', { timeout: 30_000 }).catch(() => null);
+  await page.locator(sel).first().click({ noWaitAfter: true }).catch(() => {});
+
+  const download = await Promise.race([
+    downloadPromise,
+    new Promise((r) => setTimeout(() => r(null), 8000)),
+  ]);
+  if (download) {
+    await download.saveAs(outPath);
+    const buf = fs.readFileSync(outPath);
+    if (buf.slice(0, 4).toString() === '%PDF') return { ok: true, size: buf.length, via: 'download' };
+    fs.unlinkSync(outPath);
+    return { ok: false, reason: 'not_pdf_after_click', selector: sel };
+  }
+
+  const popup = await popupPromise;
+  if (!popup) return { ok: false, reason: 'no_popup_or_download', selector: sel };
+  await popup.waitForLoadState('domcontentloaded').catch(() => {});
+  const purl = popup.url();
+  const resp = await context.request.get(purl, { timeout: 60_000 }).catch(() => null);
+  await popup.close().catch(() => {});
+  if (!resp) return { ok: false, reason: 'popup_fetch_failed' };
+  const buf = await resp.body();
+  if (buf.slice(0, 4).toString() === '%PDF' && buf.length > 1000) {
+    fs.writeFileSync(outPath, buf);
+    return { ok: true, size: buf.length, via: 'popup' };
+  }
+  if (looksLikeTurnstile(buf)) return { ok: false, reason: 'cloudflare_turnstile' };
+  return { ok: false, reason: 'popup_not_pdf', size: buf.length };
+}
+
 // Special flow: Elsevier ScienceDirect S3 pdfft (path_prefix proxy)
 //
 // The pdfft URL chain is:
@@ -347,6 +388,8 @@ async function runStrategies(context, page, recipe, host, doi, outPath) {
       result = await tryUrlPattern(context, page, s, host, doi, outPath);
     } else if (s.method === 'click_selector') {
       result = await tryClickSelector(context, page, s, outPath);
+    } else if (s.method === 'click_capture') {
+      result = await tryClickCapture(context, page, s, outPath);
     } else if (s.method === 'special_flow') {
       if (s.flow_id === 'elsevier_s3_pdfft') {
         result = await tryElsevierS3Pdfft(context, page, outPath);
