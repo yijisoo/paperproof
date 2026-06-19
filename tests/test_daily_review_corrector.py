@@ -40,20 +40,21 @@ def _meta(title=None, year=None, venue=None, authors=None):
 
 
 def test_corrector_applies_tier_a_and_returns_queue(db):
-    # substantive difference (typo), not case-only — case-only is intentionally ignored
-    iid = _item(db, "CDO23456", title="The Nature of Procrastnation", DOI="10.1/x",
-                publicationTitle="Jrnl A")
-    cr = _meta(title="The Nature of Procrastination", venue="Journal B")
-    oa = _meta(title="The Nature of Procrastination", venue="Journal C")  # venue disagrees → queued
+    # year is an external-DB scalar eligible for Tier-A; title is PDF-authoritative
+    # (no pdf_title_extractor here, so the title is left untouched).
+    iid = _item(db, "CDO23456", title="A Paper", DOI="10.1/x",
+                date="2006-01-01", publicationTitle="Jrnl A")
+    cr = _meta(year="2007", venue="Journal B")
+    oa = _meta(year="2007", venue="Journal C")  # venue disagrees → queued
     corrector = corrector_mod.make_corrector(lambda doi: cr, lambda doi: oa)
 
     applied, queued = corrector(db, "CDO23456")
 
-    new_title = db.execute(
+    new_date = db.execute(
         "SELECT idv.value FROM itemData id JOIN itemDataValues idv ON id.valueID=idv.valueID "
-        "WHERE id.itemID=? AND id.fieldID=110", (iid,)).fetchone()[0]
-    assert new_title == "The Nature of Procrastination"  # title auto-applied
-    assert ("title", "The Nature of Procrastnation", "The Nature of Procrastination") in applied
+        "WHERE id.itemID=? AND id.fieldID=14", (iid,)).fetchone()[0]
+    assert new_date == "2007-01-01"  # year auto-applied, month/day preserved
+    assert ("year", "2006-01-01", "2007-01-01") in applied
     assert any(q["field"] == "venue" for q in queued)  # venue queued
 
 

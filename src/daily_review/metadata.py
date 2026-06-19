@@ -1,5 +1,6 @@
 """Read an item's current Zotero metadata + PDF presence, in the normalized
 shape the consensus engine expects (issue #4)."""
+from pathlib import Path
 
 # Zotero field names we read, mapped to the normalized metadata keys.
 _FIELD_MAP = {
@@ -65,3 +66,29 @@ def has_pdf(conn, item_key):
               AND ia.contentType = 'application/pdf' LIMIT 1""",
         (item_key,),
     ).fetchone() is not None
+
+
+def pdf_path(conn, item_key, storage_root):
+    """Filesystem path of the item's PDF attachment, or None.
+
+    Stored copies (linkMode 0) have path 'storage:<name>' under
+    <storage_root>/<attachment_key>/<name>; linked files (linkMode 1) store an
+    absolute path. Prefers the stored copy when both exist."""
+    row = conn.execute(
+        """SELECT a.key AS akey, ia.path AS path, ia.linkMode AS lm
+             FROM itemAttachments ia
+             JOIN items p ON ia.parentItemID = p.itemID
+             JOIN items a ON ia.itemID = a.itemID
+            WHERE p.key = ? AND ia.contentType = 'application/pdf'
+              AND ia.linkMode IN (0, 1)
+            ORDER BY ia.linkMode LIMIT 1""",
+        (item_key,),
+    ).fetchone()
+    if not row:
+        return None
+    path, lm, akey = row["path"], row["lm"], row["akey"]
+    if path and path.startswith("storage:"):
+        return str(Path(storage_root) / akey / path[len("storage:"):])
+    if lm == 1 and path:  # linked file: absolute path stored verbatim
+        return path
+    return None

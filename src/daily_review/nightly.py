@@ -22,12 +22,21 @@ from pathlib import Path
 from . import backup as backup_mod
 from . import corrector as corrector_mod
 from . import ledger as ledger_mod
-from . import pdf_gap, run, sources
+from . import metadata, pdf_gap, pdf_title, run, sources
 
 
-def _default_corrector():
-    """Corrector wired to live CrossRef + OpenAlex (DOI lookups)."""
-    return corrector_mod.make_corrector(sources.crossref_meta, sources.openalex_meta)
+def _default_corrector(db_path):
+    """Corrector wired to live CrossRef + OpenAlex (DOI lookups) plus a
+    PDF-authoritative title extractor (font-aware, reads the stored PDF)."""
+    storage_root = Path(db_path).resolve().parent / "storage"
+
+    def extract_title(conn, item_key):
+        p = metadata.pdf_path(conn, item_key, storage_root)
+        return pdf_title.extract_pdf_title(p) if p and Path(p).exists() else None
+
+    return corrector_mod.make_corrector(
+        sources.crossref_meta, sources.openalex_meta, pdf_title_extractor=extract_title
+    )
 
 
 def _pdftotext(pdf_path):
@@ -121,7 +130,7 @@ def run_nightly(db_path, state_dir, date_str, limit=None, pdf_filler=None):
             reports_dir=state_dir / "reports",
             lessons_path=state_dir / "lessons.md",
             pending_path=state_dir / "pending-corrections.md",
-            corrector=_default_corrector(),
+            corrector=_default_corrector(db_path),
             pdf_filler=pdf_filler,
             date_str=date_str,
             limit=limit,

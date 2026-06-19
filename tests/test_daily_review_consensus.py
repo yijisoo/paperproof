@@ -22,21 +22,22 @@ def meta(doi=None, title=None, year=None, venue=None, authors=None,
 
 
 def test_tier_a_auto_applies_when_doi_and_both_sources_agree_against_zotero():
-    zot = meta(doi="10.1/x", title="the nature of procrastnation")
-    cr = meta(title="The Nature of Procrastination")
-    oa = meta(title="The Nature of Procrastination")
+    # year is an external-DB scalar; title is PDF-authoritative (tested separately).
+    zot = meta(doi="10.1/x", year="2006")
+    cr = meta(year="2007")
+    oa = meta(year="2007")
     auto, queue = consensus.build_corrections(zot, cr, oa, has_pdf=False)
-    assert auto["title"] == "The Nature of Procrastination"
+    assert auto["year"] == "2007"
     assert queue == []
 
 
 def test_single_source_disagreement_is_queued_not_auto_applied():
-    zot = meta(doi="10.1/x", title="Real Title")
-    cr = meta(title="Different Title")   # CrossRef differs
-    oa = meta(title="Real Title")        # OpenAlex agrees with Zotero
+    zot = meta(doi="10.1/x", venue="Real Venue")
+    cr = meta(venue="Different Venue")   # CrossRef differs
+    oa = meta(venue="Real Venue")        # OpenAlex agrees with Zotero
     auto, queue = consensus.build_corrections(zot, cr, oa, has_pdf=False)
-    assert "title" not in auto
-    assert any(q["field"] == "title" and q["proposed"] == "Different Title" for q in queue)
+    assert "venue" not in auto
+    assert any(q["field"] == "venue" and q["proposed"] == "Different Venue" for q in queue)
 
 
 def test_author_corrections_are_never_auto_applied_only_queued():
@@ -49,18 +50,18 @@ def test_author_corrections_are_never_auto_applied_only_queued():
 
 
 def test_no_doi_with_pdf_queues_instead_of_auto_applying():
-    zot = meta(doi=None, title="old title")  # no DOI
-    cr = meta(title="New Title")
-    oa = meta(title="New Title")             # consensus, but no DOI
+    zot = meta(doi=None, venue="old venue")  # no DOI
+    cr = meta(venue="New Venue")
+    oa = meta(venue="New Venue")             # consensus, but no DOI
     auto, queue = consensus.build_corrections(zot, cr, oa, has_pdf=True)
     assert auto == {}
-    assert any(q["field"] == "title" and q["proposed"] == "New Title" for q in queue)
+    assert any(q["field"] == "venue" and q["proposed"] == "New Venue" for q in queue)
 
 
 def test_no_doi_and_no_pdf_is_never_touched():
-    zot = meta(doi=None, title="old title")
-    cr = meta(title="New Title")
-    oa = meta(title="New Title")
+    zot = meta(doi=None, venue="old venue")
+    cr = meta(venue="New Venue")
+    oa = meta(venue="New Venue")
     auto, queue = consensus.build_corrections(zot, cr, oa, has_pdf=False)
     assert auto == {} and queue == []
 
@@ -74,12 +75,12 @@ def test_full_agreement_produces_no_changes():
 
 
 def test_mixed_fields_split_between_auto_and_queue():
-    zot = meta(doi="10.1/x", title="wrong title", year="2006", venue="Jrnl")
-    cr = meta(title="Right Title", year="2007", venue="Journal of X")
-    oa = meta(title="Right Title", year="2007", venue="Different Venue")
+    zot = meta(doi="10.1/x", year="2006", venue="Jrnl")
+    cr = meta(year="2007", venue="Journal of X")
+    oa = meta(year="2007", venue="Different Venue")
     auto, queue = consensus.build_corrections(zot, cr, oa, has_pdf=False)
-    # title & year: cr==oa != zot with DOI → auto
-    assert auto["title"] == "Right Title" and auto["year"] == "2007"
+    # year: cr==oa != zot with DOI → auto
+    assert auto["year"] == "2007"
     # venue: cr != oa → queued, not auto
     assert "venue" not in auto
     assert any(q["field"] == "venue" for q in queue)
