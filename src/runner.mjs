@@ -453,6 +453,7 @@ async function run() {
 
     const page = await browser.newPage();
     let result = null;
+    let sessionExpired = false;
     try {
       try {
         await page.goto(proxiedUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
@@ -482,6 +483,13 @@ async function run() {
       let hostname_override = null;  // used for DOI-prefix-matched recipes
       log(`  Landed on: ${hostname}`);
 
+      // EZproxy bounced us to the SSO login → the KAIST session has expired
+      // (it times out after ~30 min idle). Don't let the DOI-prefix fallback
+      // mask this as all_strategies_failed: flag it, skip the fallback, and
+      // abort the batch below so the caller knows to re-login.
+      sessionExpired = /(^|\.)sso\./.test(hostname);
+      if (sessionExpired) log(`  ✗ session_expired (SSO login at ${hostname}) — re-login needed`);
+
       // Detect proxy bypass: hostname doesn't contain proxy prefix's host.
       // Many publishers (e.g. APA) forcibly redirect out of EZproxy domains.
       const proxyHost = config.proxy_prefix ? new URL(config.proxy_prefix).hostname : '';
@@ -489,7 +497,7 @@ async function run() {
 
       let recipe = findRecipe(hostname, recipes);
       let matched_by = recipe ? 'hostname' : null;
-      if (!recipe || hostname === 'chromewebdata') {
+      if (!sessionExpired && (!recipe || hostname === 'chromewebdata')) {
         // Fallback: match by DOI prefix (useful for chromewebdata or
         // publishers whose pages refused to render under headless conditions)
         const byDoi = findRecipeByDoiPrefix(item.doi, recipes);
@@ -507,7 +515,8 @@ async function run() {
         }
       }
       if (!recipe) {
-        const reason = bypassedProxy ? 'proxy_bypass_unknown_publisher' : 'no_recipe_match';
+        const reason = sessionExpired ? 'session_expired'
+          : bypassedProxy ? 'proxy_bypass_unknown_publisher' : 'no_recipe_match';
         log(`  ✗ ${reason} for ${hostname}`);
         result = { status: 'failed', reason, hostname, bypassed_proxy: bypassedProxy };
       } else {
@@ -557,6 +566,13 @@ async function run() {
       await page.close();
     }
     results.push({ ...item, ...result });
+    if (sessionExpired) {
+      const remaining = workList.length - i - 1;
+      if (remaining > 0) log(`session expired — skipping remaining ${remaining} item(s); re-login and re-run`);
+      for (let j = i + 1; j < workList.length; j++)
+        results.push({ ...workList[j], status: 'failed', reason: 'session_expired_skipped' });
+      break;
+    }
   }
 
   // Persist any updated state back to the storageState file (session cookies
