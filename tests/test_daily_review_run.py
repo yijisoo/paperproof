@@ -121,6 +121,17 @@ def test_write_report_creates_dated_file_with_counts(tmp_path):
     assert "2" in text  # processed count
 
 
+def test_write_report_lists_auto_applied_edits(tmp_path):
+    path = report.write_report(
+        tmp_path / "reports",
+        date_str="2026-06-19",
+        processed=[("AAA23456", "Paper", "marked")],
+        edits=[("AAA23456", "title", "Old Title", "New Title")],
+    )
+    text = path.read_text()
+    assert "title" in text and "Old Title" in text and "New Title" in text
+
+
 # ── backup ────────────────────────────────────────────────────────────────────
 def test_backup_db_writes_independent_copy(tmp_path):
     src = tmp_path / "z.sqlite"
@@ -179,6 +190,32 @@ def test_run_pass_rolls_back_db_and_ledger_on_error(db, tmp_path, monkeypatch):
     # nothing half-written: no tag rows, no ledger file
     assert db.execute("SELECT COUNT(*) FROM itemTags").fetchone()[0] == 0
     assert not ledger_path.exists()
+
+
+def test_run_pass_applies_corrections_and_queues(db, tmp_path):
+    from daily_review import corrections
+    _add_item(db, "COR23456", "2026-06-15 00:00:00", "Old Title")
+    item_id = db.execute("SELECT itemID FROM items WHERE key='COR23456'").fetchone()[0]
+    pending = tmp_path / "pending-corrections.md"
+
+    def fake_corrector(conn, key):
+        applied = corrections.apply_auto_edits(conn, item_id, "journalArticle", {"title": "New Title"})
+        queued = [{"field": "venue", "current": "Old J", "proposed": "New J",
+                   "source": "crossref", "confidence": "doi_match"}]
+        return applied, queued
+
+    run.run_pass(db, ledger={}, ledger_path=tmp_path / "ledger.json",
+                 reports_dir=tmp_path / "reports", lessons_path=tmp_path / "lessons.md",
+                 pending_path=pending, corrector=fake_corrector, date_str="2026-06-19")
+
+    # auto-edit landed in the DB
+    title = db.execute(
+        "SELECT idv.value FROM itemData id JOIN itemDataValues idv ON id.valueID=idv.valueID "
+        "WHERE id.itemID=? AND id.fieldID=110", (item_id,)).fetchone()[0]
+    assert title == "New Title"
+    # queued correction written, and the auto-edit logged in the report
+    assert "venue" in pending.read_text() and "New J" in pending.read_text()
+    assert "New Title" in (tmp_path / "reports" / "2026-06-19.md").read_text()
 
 
 # ── nightly orchestration (backup → dry-run → live) ─────────────────────────────

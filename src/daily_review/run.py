@@ -9,6 +9,7 @@ night). The ledger + report are written only AFTER a successful commit.
 This core assumes Zotero is already closed and a backup taken by the surrounding
 shell wrapper (documented in SKILL.md); it owns the transaction on `conn`.
 """
+from . import corrections as corrections_mod
 from . import ledger as ledger_mod
 from . import lessons, report, tagging, worklist
 
@@ -22,16 +23,28 @@ LESSONS_SEED = (
 
 
 def run_pass(conn, ledger, ledger_path, reports_dir, lessons_path, date_str,
-             limit=None, tag_name=tagging.MARK_TAG):
-    """Run one pass over the worklist. Returns a summary dict."""
+             limit=None, tag_name=tagging.MARK_TAG, corrector=None, pending_path=None):
+    """Run one pass over the worklist. Returns a summary dict.
+
+    If `corrector` is given, it is called as corrector(conn, item_key) for each
+    item *inside the transaction* and returns (auto_edits_applied, queued):
+      - auto_edits_applied: [(field, old, new), ...] already written to `conn`
+      - queued: [{field, current, proposed, source, confidence}, ...] for review
+    Queued corrections are written to `pending_path` after a successful commit.
+    """
     lessons.ensure_seeded(lessons_path, LESSONS_SEED)
     lessons.read_lessons(lessons_path)  # consulted at start of every run
 
     items = worklist.build_worklist(conn, ledger, limit=limit)
 
-    snapshots, processed = {}, []
+    snapshots, processed, edits, queued_by_item = {}, [], [], {}
     try:
         for w in items:
+            if corrector is not None:
+                applied, queued = corrector(conn, w.key)
+                edits += [(w.key, f, old, new) for (f, old, new) in applied]
+                if queued:
+                    queued_by_item[w.key] = queued
             snapshots[w.key] = tagging.add_tag(conn, w.key, tag_name)
             processed.append((w.key, w.title, "marked"))
         conn.commit()
@@ -43,6 +56,11 @@ def run_pass(conn, ledger, ledger_path, reports_dir, lessons_path, date_str,
     for key, snap in snapshots.items():
         ledger_mod.mark_reviewed(ledger, key, snap, reviewed_date=date_str)
     ledger_mod.save_ledger(ledger, ledger_path)
-    report.write_report(reports_dir, date_str, processed)
+    if pending_path is not None:
+        for key, queued in queued_by_item.items():
+            corrections_mod.append_to_queue(pending_path, date_str, key, queued)
+    errors = list(getattr(corrector, "errors", []))
+    report.write_report(reports_dir, date_str, processed, errors=errors, edits=edits)
 
-    return {"processed": len(processed)}
+    return {"processed": len(processed), "auto_edits": len(edits),
+            "queued": sum(len(q) for q in queued_by_item.values()), "errors": len(errors)}

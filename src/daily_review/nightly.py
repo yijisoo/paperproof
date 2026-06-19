@@ -18,8 +18,14 @@ import tempfile
 from pathlib import Path
 
 from . import backup as backup_mod
+from . import corrector as corrector_mod
 from . import ledger as ledger_mod
-from . import run
+from . import run, sources
+
+
+def _default_corrector():
+    """Corrector wired to live CrossRef + OpenAlex (DOI lookups)."""
+    return corrector_mod.make_corrector(sources.crossref_meta, sources.openalex_meta)
 
 
 def _connect(db_path):
@@ -68,6 +74,8 @@ def run_nightly(db_path, state_dir, date_str, limit=None):
             ledger_path=state_dir / "review-ledger.json",
             reports_dir=state_dir / "reports",
             lessons_path=state_dir / "lessons.md",
+            pending_path=state_dir / "pending-corrections.md",
+            corrector=_default_corrector(),
             date_str=date_str,
             limit=limit,
         )

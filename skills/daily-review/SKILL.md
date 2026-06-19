@@ -24,11 +24,30 @@ for now; rename tracked in TODOS.md):
 
 ```
 ~/.paperproof/daily-review/
-├── review-ledger.json   # itemKey -> {reviewed_date, dateModified_snapshot}
-├── reports/<YYYY-MM-DD>.md
-├── lessons.md           # read at start, appended on every surprise
+├── review-ledger.json       # itemKey -> {reviewed_date, dateModified_snapshot}
+├── reports/<YYYY-MM-DD>.md   # processed, auto-applied corrections, errors
+├── pending-corrections.md    # corrections queued for /review-corrections (#7)
+├── lessons.md                # read at start, appended on every surprise
 └── backups/zotero-<YYYY-MM-DD>.sqlite
 ```
+
+## Metadata correction (issue #4)
+
+For each item with a DOI, the run fetches CrossRef + OpenAlex and compares them
+against the Zotero record:
+
+- **Auto-applied (Tier A):** scalar fields (title, year, venue, volume, issue,
+  pages) where CrossRef and OpenAlex agree with each other and both disagree
+  with Zotero. Logged old→new in the report.
+- **Queued for review:** single-source disagreements, author-name edits (never
+  auto-applied), and anything on a DOI-less but PDF-backed item. Written to
+  `pending-corrections.md` (deduped per item+field) for the `/review-corrections`
+  day-session (#7).
+
+Intentional boundaries: items with **neither a DOI nor a PDF** are never
+touched; **case-only / whitespace-only** differences are not treated as
+corrections (avoids library-wide churn); **DOI-less title-search matching** is a
+deferred follow-up, so DOI-less items are currently tagged but not corrected.
 
 ## Preview the worklist (read-only, anytime)
 
@@ -75,7 +94,6 @@ wrapper's job (you have standing permission for it). Do exactly this:
 
 ## Not in this slice
 
-- **Metadata correction** (author/title/journal/pages) — issue #4.
 - **PDF gap-fill** (OA + paywalled stored copies) — issue #5.
 - **Two Cowork schedules + 23:00–06:00 self-limit** — issue #6. Until then,
   bound each run with `--limit` and invoke it manually or from a single Cowork
