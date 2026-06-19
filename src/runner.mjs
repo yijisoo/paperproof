@@ -244,6 +244,26 @@ async function tryClickSelector(context, page, strategy, outPath) {
   return { ok: true, size: buf.length };
 }
 
+// page_link: the PDF lives at a URL with internal IDs that aren't derivable from
+// the DOI (e.g. Oxford Academic's /chapter-ag-pdf/<pdfId>/...), but the article
+// page carries an <a> to it. Read that href and fetch it with credentials.
+async function tryPageLink(context, page, strategy, outPath) {
+  const sel = strategy.selector;
+  log(`    page_link: ${sel}`);
+  const href = await page.locator(sel).first().getAttribute('href').catch(() => null);
+  if (!href) return { ok: false, reason: 'pdf_link_not_found', selector: sel };
+  const url = new URL(href, page.url()).href;
+  const resp = await context.request.get(url, { timeout: 60_000 }).catch(() => null);
+  if (!resp) return { ok: false, reason: 'pdf_link_fetch_failed', attempted_url: url };
+  const buf = await resp.body();
+  if (buf.slice(0, 4).toString() === '%PDF' && buf.length > 1000) {
+    fs.writeFileSync(outPath, buf);
+    return { ok: true, size: buf.length, attempted_url: url };
+  }
+  if (looksLikeTurnstile(buf)) return { ok: false, reason: 'cloudflare_turnstile', attempted_url: url };
+  return { ok: false, reason: 'pdf_link_not_pdf', size: buf.length, attempted_url: url };
+}
+
 // click_capture: click a button that yields the PDF via a server-signed URL,
 // either as a popup/new tab (e.g. Annual Reviews / Literatum docserver URLs with
 // expires+checksum that can't be pre-constructed) or as a download event. We
@@ -390,6 +410,8 @@ async function runStrategies(context, page, recipe, host, doi, outPath) {
       result = await tryClickSelector(context, page, s, outPath);
     } else if (s.method === 'click_capture') {
       result = await tryClickCapture(context, page, s, outPath);
+    } else if (s.method === 'page_link') {
+      result = await tryPageLink(context, page, s, outPath);
     } else if (s.method === 'special_flow') {
       if (s.flow_id === 'elsevier_s3_pdfft') {
         result = await tryElsevierS3Pdfft(context, page, outPath);
