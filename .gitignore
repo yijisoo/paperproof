@@ -1,3 +1,10 @@
+# OMC / agent runtime state — local operational artifacts, never project source.
+# A session-scoped throttle cache under skills/daily-review/launchd/.omc/ was
+# committed by accident and is carried by the open PR #8; ignoring the tree here
+# stops the next one.
+.omc/
+**/.omc/
+
 __pycache__/
 *.pyc
 *.pyo
